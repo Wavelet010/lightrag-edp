@@ -22,6 +22,19 @@
 
 ## 核心增强
 
+### 导出候选图谱供 onto 审核
+
+等待文档处理完成、GraphML 提交后，从 `fixed-pkg/lightrag/` 执行：
+
+```bash
+python -m lightrag.edp.ontology_export \
+  /path/to/graph_chunk_entity_relation.graphml \
+  /path/to/lightrag-ontology-export.json \
+  --workspace default
+```
+
+输出为 `schemaVersion=1.0` 的交换 JSON，可提交给 onto 的 `POST /api/v1/kg-imports`。每条 GraphML 边均明确标为聚合无向、方向未验证；实体和关系保留源 ID、属性、chunk ID 与文件路径。请先停止该工作空间的写入并确认导出的是已提交快照；原文和关系方向须由审核人员再次核对。详细导入步骤见 onto 项目的 `ontology-platform/docs/lightrag-kg-import.md`。
+
 | 功能 | 说明 |
 |------|------|
 | **S 策略分段** | 基于标题树的结构化分段，支持中文编号格式 |
