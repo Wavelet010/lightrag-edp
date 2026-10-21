@@ -25,6 +25,22 @@ export type LightragGraphType = {
   edges: LightragEdgeType[]
 }
 
+export type OntologyProfileStatus = {
+  active: boolean
+  profileId?: string
+  workspace?: string
+  importedAt?: string
+  files?: { ontology?: string; shapes?: string }
+  stats?: {
+    classCount?: number
+    relationCount?: number
+    dataPropertyCount?: number
+    constraintCount?: number
+  }
+  classes?: string[]
+  relations?: string[]
+}
+
 export type LightragQueueStatus = {
   available: boolean
   queue_name?: string
@@ -555,6 +571,32 @@ export const queryGraphs = async (
 ): Promise<LightragGraphType> => {
   const response = await axiosInstance.get(`/graphs?label=${encodeURIComponent(label)}&max_depth=${maxDepth}&max_nodes=${maxNodes}`)
   return response.data
+}
+
+export const getOntologyProfile = async (): Promise<OntologyProfileStatus> => {
+  const response = await axiosInstance.get('/ontology')
+  return response.data
+}
+
+export const importOntologyProfile = async (
+  ontology: File,
+  shapes: File
+): Promise<OntologyProfileStatus> => {
+  const data = new FormData()
+  data.append('ontology', ontology)
+  data.append('shapes', shapes)
+  const response = await axiosInstance.post('/ontology/import', data)
+  return response.data
+}
+
+export const exportGraphJson = async (): Promise<{ blob: Blob; filename: string }> => {
+  const response = await axiosInstance.get('/graph/export', { responseType: 'blob' })
+  const disposition = String(response.headers['content-disposition'] || '')
+  const filenameMatch = disposition.match(/filename="?([^";]+)"?/i)
+  return {
+    blob: response.data,
+    filename: filenameMatch?.[1] || 'lightrag-graph.json'
+  }
 }
 
 export const getGraphLabels = async (): Promise<string[]> => {

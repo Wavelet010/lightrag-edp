@@ -14,6 +14,14 @@ class ExtractedEntity(BaseModel):
     entity_description: str = Field(
         description="Concise yet comprehensive description of the entity based on the input text."
     )
+    properties: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Ontology data-property values explicitly supported by the input text.",
+    )
+    evidence: Optional[str] = Field(
+        default=None, description="Short supporting span copied from the input text."
+    )
+    confidence: Optional[float] = Field(default=None, ge=0, le=1)
 
 
 class ExtractedRelationship(BaseModel):
@@ -31,6 +39,15 @@ class ExtractedRelationship(BaseModel):
     relationship_description: str = Field(
         description="Concise explanation of the relationship between source and target entities."
     )
+    predicate: Optional[str] = Field(
+        default=None,
+        description="Exact ontology object-predicate name when configured.",
+    )
+    properties: dict[str, Any] = Field(default_factory=dict)
+    evidence: Optional[str] = Field(
+        default=None, description="Short supporting span copied from the input text."
+    )
+    confidence: Optional[float] = Field(default=None, ge=0, le=1)
 
 
 class EntityExtractionResult(BaseModel):

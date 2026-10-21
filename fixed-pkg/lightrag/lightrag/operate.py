@@ -868,6 +868,18 @@ async def _process_json_extraction_result(
                 str(rel_data.get("keywords", "")), remove_inner_quotes=True
             )
             edge_keywords = edge_keywords.replace("，", ",")
+            predicate = sanitize_and_normalize_extracted_text(
+                str(rel_data.get("predicate", "")), remove_inner_quotes=True
+            )
+            if predicate:
+                keyword_parts = [
+                    item.strip() for item in edge_keywords.split(",") if item.strip()
+                ]
+                if predicate.casefold() not in {
+                    item.casefold() for item in keyword_parts
+                }:
+                    keyword_parts.insert(0, predicate)
+                edge_keywords = ",".join(keyword_parts)
 
             edge_description = sanitize_and_normalize_extracted_text(
                 str(rel_data.get("description", ""))
@@ -1509,9 +1521,11 @@ async def _rebuild_single_entity(
                 "description": final_description,
                 "entity_type": entity_type,
                 "source_id": GRAPH_FIELD_SEP.join(source_chunk_ids),
-                "file_path": GRAPH_FIELD_SEP.join(file_paths)
-                if file_paths
-                else current_entity.get("file_path", "unknown_source"),
+                "file_path": (
+                    GRAPH_FIELD_SEP.join(file_paths)
+                    if file_paths
+                    else current_entity.get("file_path", "unknown_source")
+                ),
                 "created_at": int(time.time()),
                 "truncate": truncation_info,
             }
@@ -1866,15 +1880,19 @@ async def _rebuild_single_relationship(
     # Update relationship in graph storage
     updated_relationship_data = {
         **current_relationship,
-        "description": final_description
-        if final_description
-        else current_relationship.get("description", ""),
+        "description": (
+            final_description
+            if final_description
+            else current_relationship.get("description", "")
+        ),
         "keywords": combined_keywords,
         "weight": weight,
         "source_id": GRAPH_FIELD_SEP.join(limited_chunk_ids),
-        "file_path": GRAPH_FIELD_SEP.join([fp for fp in file_paths_list if fp])
-        if file_paths_list
-        else current_relationship.get("file_path", "unknown_source"),
+        "file_path": (
+            GRAPH_FIELD_SEP.join([fp for fp in file_paths_list if fp])
+            if file_paths_list
+            else current_relationship.get("file_path", "unknown_source")
+        ),
         "truncate": truncation_info,
     }
 
@@ -4263,7 +4281,6 @@ async def extract_keywords_only(
     return hl_keywords, ll_keywords
 
 
-
 async def _get_vector_context(
     query: str,
     chunks_vdb: BaseVectorStorage,
@@ -4297,6 +4314,7 @@ async def _get_vector_context(
         filter_expr: str | None = None
         if metadata_filter:
             from lightrag.edp.filter_builder import FilterBuilder
+
             parsed = FilterBuilder.parse(metadata_filter, meta_prefix=True)
             if not parsed.is_empty:
                 filter_expr = parsed.expr
@@ -4311,7 +4329,8 @@ async def _get_vector_context(
         except Exception:
             logger.warning(
                 "Metadata filter query failed (expr=%s), falling back to unfiltered",
-                filter_expr, exc_info=True,
+                filter_expr,
+                exc_info=True,
             )
             raw_results = []
 
@@ -4395,6 +4414,7 @@ async def _expand_section_chunks(
     # 2. Scan text_chunks for siblings (use JSON file directly)
     import json as _json_recall
     import os as _os_recall
+
     expanded_ids = set(hit_ids)
     try:
         # Get working dir from global config or try env var
@@ -4407,7 +4427,9 @@ async def _expand_section_chunks(
             return chunks
         # Respect workspace isolation if configured
         workspace = getattr(text_chunks_db, "workspace", None) or ""
-        ws_dir = _os_recall.path.join(working_dir, workspace) if workspace else working_dir
+        ws_dir = (
+            _os_recall.path.join(working_dir, workspace) if workspace else working_dir
+        )
         chunks_file = _os_recall.path.join(ws_dir, "kv_store_text_chunks.json")
         if _os_recall.path.exists(chunks_file):
             with open(chunks_file, "r", encoding="utf-8") as _f:
@@ -4439,10 +4461,12 @@ async def _expand_section_chunks(
         return chunks
 
     # Sort by section_id → chunk_order_index
-    expanded_list.sort(key=lambda c: (
-        c.get("section_id", ""),
-        c.get("chunk_order_index", 0),
-    ))
+    expanded_list.sort(
+        key=lambda c: (
+            c.get("section_id", ""),
+            c.get("chunk_order_index", 0),
+        )
+    )
 
     # 4. Build result dicts
     seen = set(hit_ids)
@@ -5941,6 +5965,7 @@ async def naive_query(
     # the expanded siblings.
     if len(chunks) > (query_param.chunk_top_k or 0):
         from dataclasses import replace
+
         query_param = replace(query_param, chunk_top_k=len(chunks))
 
     if len(chunks) == 0:

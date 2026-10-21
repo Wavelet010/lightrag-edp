@@ -2,12 +2,33 @@
 This module contains all graph-related routes for the LightRAG API.
 """
 
-from typing import Optional, Dict, Any
+import asyncio
+import json
 import traceback
-from fastapi import APIRouter, Depends, Query, HTTPException
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, Field, field_validator
 
 from lightrag.base import DeletionResult
+from lightrag.edp.ontology_export import export_runtime_graph
+from lightrag.ontology_schema import (
+    MAX_ONTOLOGY_FILE_BYTES,
+    TurtleProfileError,
+    delete_ontology_profile,
+    load_ontology_profile,
+    ontology_profile_status,
+    save_ontology_profile,
+)
 from lightrag.utils import logger
 from ..utils_api import get_combined_auth_dependency
 from .document_routes import check_pipeline_busy_or_raise
@@ -117,6 +138,99 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
     router = APIRouter(tags=["graph"])
 
     combined_auth = get_combined_auth_dependency(api_key)
+
+    async def _read_turtle_upload(file: UploadFile, role: str) -> str:
+        filename = Path(file.filename or "").name
+        if Path(filename).suffix.lower() not in {".ttl", ".turtle"}:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{role} file must use the .ttl or .turtle extension",
+            )
+        content = await file.read(MAX_ONTOLOGY_FILE_BYTES + 1)
+        if len(content) > MAX_ONTOLOGY_FILE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{role} file exceeds the {MAX_ONTOLOGY_FILE_BYTES // (1024 * 1024)} MiB limit",
+            )
+        try:
+            return content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"{role} file must be UTF-8 encoded"
+            ) from exc
+
+    @router.get("/ontology", dependencies=[Depends(combined_auth)])
+    async def get_ontology_profile_status():
+        """Return the active workspace ontology extraction profile."""
+
+        try:
+            profile = load_ontology_profile(rag.working_dir, rag.workspace)
+            return ontology_profile_status(profile)
+        except TurtleProfileError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @router.post("/ontology/import", dependencies=[Depends(combined_auth)])
+    async def import_ontology_profile(
+        ontology: UploadFile = File(...),
+        shapes: UploadFile = File(...),
+    ):
+        """Import OWL/Turtle semantics and SHACL constraints for extraction."""
+
+        await check_pipeline_busy_or_raise(rag)
+        ontology_text, shapes_text = await asyncio.gather(
+            _read_turtle_upload(ontology, "Ontology"),
+            _read_turtle_upload(shapes, "SHACL"),
+        )
+        try:
+            profile = save_ontology_profile(
+                rag.working_dir,
+                rag.workspace,
+                ontology_text,
+                shapes_text,
+                ontology_filename=ontology.filename or "ontology.ttl",
+                shapes_filename=shapes.filename or "shapes.ttl",
+            )
+            # ObservableAddonParams marks the derived prompt cache dirty.  The
+            # next document extraction reloads the just-committed profile.
+            rag.addon_params["ontology_schema_revision"] = profile["profileId"]
+            return ontology_profile_status(profile)
+        except TurtleProfileError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except OSError as exc:
+            logger.error(f"Failed to persist ontology profile: {exc}")
+            raise HTTPException(
+                status_code=500, detail=f"Failed to persist ontology profile: {exc}"
+            ) from exc
+
+    @router.delete("/ontology", dependencies=[Depends(combined_auth)])
+    async def remove_ontology_profile():
+        """Disable and remove the active workspace ontology profile."""
+
+        await check_pipeline_busy_or_raise(rag)
+        removed = delete_ontology_profile(rag.working_dir, rag.workspace)
+        rag.addon_params["ontology_schema_revision"] = ""
+        return {"active": False, "removed": removed}
+
+    @router.get("/graph/export", dependencies=[Depends(combined_auth)])
+    async def export_graph_json():
+        """Download all graph entities, relations and supporting evidence."""
+
+        try:
+            profile = load_ontology_profile(rag.working_dir, rag.workspace)
+            payload = await export_runtime_graph(rag, profile)
+            workspace = str(rag.workspace or "default")
+            filename = f"lightrag-graph-{workspace}.json"
+            return Response(
+                content=json.dumps(payload, ensure_ascii=False, indent=2),
+                media_type="application/json",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+        except Exception as exc:
+            logger.error(f"Error exporting graph JSON: {exc}")
+            logger.error(traceback.format_exc())
+            raise HTTPException(
+                status_code=500, detail=f"Error exporting graph JSON: {exc}"
+            ) from exc
 
     @router.get("/graph/label/list", dependencies=[Depends(combined_auth)])
     async def get_graph_labels():

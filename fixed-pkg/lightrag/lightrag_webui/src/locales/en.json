@@ -310,6 +310,23 @@
       },
       "legendControl": {
         "toggleLegend": "Toggle Legend"
+      },
+      "ontology": {
+        "title": "Ontology extraction profile",
+        "description": "Import an OWL/Turtle ontology and its SHACL constraints. New documents will be extracted with the declared classes, predicates, properties and value constraints.",
+        "importTooltip": "Import ontology and constraints",
+        "ontologyFile": "Ontology file (.ttl)",
+        "shapesFile": "SHACL constraints file (.ttl)",
+        "active": "Active profile",
+        "summary": "{{classes}} classes · {{relations}} predicates · {{constraints}} constraints",
+        "import": "Import profile",
+        "importing": "Importing...",
+        "importSuccess": "Ontology profile imported",
+        "importFailed": "Ontology import failed",
+        "statusFailed": "Failed to read ontology status",
+        "exportTooltip": "Export graph JSON with evidence",
+        "exportSuccess": "Graph JSON exported",
+        "exportFailed": "Graph export failed"
       }
     },
     "statusIndicator": {

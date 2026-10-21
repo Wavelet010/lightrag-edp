@@ -26,6 +26,7 @@ import PropertiesView from '@/components/graph/PropertiesView'
 import SettingsDisplay from '@/components/graph/SettingsDisplay'
 import Legend from '@/components/graph/Legend'
 import LegendButton from '@/components/graph/LegendButton'
+import OntologyControl from '@/components/graph/OntologyControl'
 
 import { useSettingsStore } from '@/stores/settings'
 import { useGraphStore } from '@/stores/graph'
@@ -280,6 +281,7 @@ const GraphViewer = () => {
           <ZoomControl />
           <FullScreenControl />
           <LegendButton />
+          <OntologyControl />
           <Settings />
           {/* <ThemeToggle /> */}
         </div>
