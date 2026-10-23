@@ -585,7 +585,11 @@ export const importOntologyProfile = async (
   const data = new FormData()
   data.append('ontology', ontology)
   data.append('shapes', shapes)
-  const response = await axiosInstance.post('/ontology/import', data)
+  const response = await axiosInstance.post('/ontology/import', data, {
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
   return response.data
 }
 
