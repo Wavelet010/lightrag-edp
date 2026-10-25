@@ -6,60 +6,16 @@
 
 ## 目录
 
-1. [核心增强](#核心增强)
-2. [快速开始](#快速开始)
-3. [分段策略](#分段策略)
-4. [检索模式](#检索模式)
-5. [知识图谱](#知识图谱)
-6. [元数据与过滤](#元数据与过滤)
-7. [图片服务](#图片服务)
-8. [配置参考](#配置参考)
-9. [API 速查](#api-速查)
-10. [架构与运维](#架构与运维)
-11. [注意事项](#注意事项)
-
----
-
-## 核心增强
-
-### 导出候选图谱供 onto 审核
-
-等待文档处理完成、GraphML 提交后，从 `fixed-pkg/lightrag/` 执行：
-
-```bash
-python -m lightrag.edp.ontology_export \
-  /path/to/graph_chunk_entity_relation.graphml \
-  /path/to/lightrag-ontology-export.json \
-  --workspace default
-```
-
-输出为 `schemaVersion=1.0` 的交换 JSON，可提交给 onto 的 `POST /api/v1/kg-imports`。每条 GraphML 边均明确标为聚合无向、方向未验证；实体和关系保留源 ID、属性、chunk ID 与文件路径。请先停止该工作空间的写入并确认导出的是已提交快照；原文和关系方向须由审核人员再次核对。详细导入步骤见 onto 项目的 `ontology-platform/docs/lightrag-kg-import.md`。
-
-使用本地 JSON-KV 存储时，可同时给出当前 chunk 与 LLM 缓存文件，导出聚合前保留的逐条抽取候选：
-
-```bash
-python -m lightrag.edp.ontology_export \
-  /path/to/graph_chunk_entity_relation.graphml \
-  /path/to/lightrag-ontology-export.json \
-  --workspace default \
-  --chunks /path/to/kv_store_text_chunks.json \
-  --cache /path/to/kv_store_llm_response_cache.json
-```
-
-导出器仅采纳仍出现在已提交 GraphML 边的 chunk 和端点；有逐条候选覆盖的 chunk 不再重复输出该聚合边，其他 chunk 保留聚合回退。抽取文本中的源/目标顺序仅供人工核对，`directionStatus` 始终为 `UNVERIFIED`。当前逐条模式只支持本地 JSON-KV 缓存；其他存储后端仍使用 GraphML 聚合导出。
-
-| 功能 | 说明 |
-|------|------|
-| **S 策略分段** | 基于标题树的结构化分段，支持中文编号格式 |
-| **父子分段召回** | 检索时自动召回命中 chunk 所在 section 的兄弟 chunk |
-| **EDP 元数据** | 多源元数据提取（文档/标题/LLM/文件名），写入 Milvus 动态字段 |
-| **元数据过滤** | 基于 Milvus 原生标量表达式，支持 ==、IN、LIKE、$or 等操作符 |
-| **Chunk 删除** | 单个/批量删除 chunk，清理 5 层存储 |
-| **元数据同步** | Milvus ↔ JSON KV 双向同步（配合 Attu 编辑使用） |
-| **图片服务** | 文档图片通过 `/assets/` 直接 HTTP 访问，chunk 中 `<drawing>` 标签自动转换 |
-| **跳过图谱** | 上传时可跳过实体/关系提取，仅分段+向量化 |
-| **实体类型定制** | 通过 YAML 配置文件自定义实体提取类型和示例 |
-| **品牌定制** | WEBUI_TITLE / WEBUI_DESCRIPTION 可配置顶栏名称和浏览器标题 |
+1. [快速开始](#快速开始)
+2. [分段策略](#分段策略)
+3. [检索模式](#检索模式)
+4. [知识图谱](#知识图谱)
+5. [元数据与过滤](#元数据与过滤)
+6. [图片服务](#图片服务)
+7. [配置参考](#配置参考)
+8. [API 速查](#api-速查)
+9. [架构与运维](#架构与运维)
+10. [注意事项](#注意事项)
 
 ---
 
