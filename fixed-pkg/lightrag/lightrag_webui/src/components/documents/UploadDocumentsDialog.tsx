@@ -5,6 +5,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger
@@ -45,6 +46,7 @@ export default function UploadDocumentsDialog({
   const [skipGraph, setSkipGraph] = useState(false)
   const [extractionMode, setExtractionMode] = useState<EntityExtractionMode>('default')
   const [ontologyAvailable, setOntologyAvailable] = useState(false)
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
 
   const handleRejectedFiles = useCallback(
     (rejectedFiles: FileRejection[]) => {
@@ -261,6 +263,15 @@ export default function UploadDocumentsDialog({
             })
           }
         }
+
+        // Keep rejected/failed files visible for correction, but remove files
+        // accepted by the server so they cannot be submitted twice.
+        setSelectedFiles((files) =>
+          files.filter((file) =>
+            Boolean((file as File & { rejected?: boolean }).rejected) ||
+            Boolean(uploadErrors[file.name])
+          )
+        )
       } catch (err) {
         console.error('Unexpected error during upload:', err)
         toast.error(t('documentPanel.uploadDocuments.generalError', { error: errorMessage(err) }), { id: toastId })
@@ -269,6 +280,10 @@ export default function UploadDocumentsDialog({
       }
     },
     [setIsUploading, setProgresses, setFileErrors, t, onDocumentsUploaded, onUploadBatchAccepted, chunkingStrategy, profileName, chunkingParamsJson, skipGraph, extractionMode]
+  )
+
+  const filesReadyToUpload = selectedFiles.filter(
+    (file) => !(file as File & { rejected?: boolean }).rejected
   )
 
   return (
@@ -283,6 +298,7 @@ export default function UploadDocumentsDialog({
           setFileErrors({})
           setSkipGraph(false)
           setExtractionMode('default')
+          setSelectedFiles([])
         }
         setOpen(open)
       }}
@@ -292,7 +308,10 @@ export default function UploadDocumentsDialog({
           <UploadIcon /> {t('documentPanel.uploadDocuments.button')}
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-xl" onCloseAutoFocus={(e) => e.preventDefault()}>
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto sm:max-w-xl"
+        onCloseAutoFocus={(e) => e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>{t('documentPanel.uploadDocuments.title')}</DialogTitle>
           <DialogDescription>
@@ -398,7 +417,10 @@ export default function UploadDocumentsDialog({
               type="checkbox"
               id="skip-graph-upload"
               checked={skipGraph}
-              onChange={(e) => setSkipGraph(e.target.checked)}
+              onChange={(e) => {
+                setSkipGraph(e.target.checked)
+                if (e.target.checked) setExtractionMode('default')
+              }}
               disabled={isUploading}
               className="h-4 w-4"
             />
@@ -409,15 +431,35 @@ export default function UploadDocumentsDialog({
         </div>
 
         <FileUploader
+          value={selectedFiles}
+          onValueChange={setSelectedFiles}
           maxFileCount={Infinity}
           maxSize={200 * 1024 * 1024}
           description={t('documentPanel.uploadDocuments.fileTypes')}
-          onUpload={handleDocumentsUpload}
           onReject={handleRejectedFiles}
           progresses={progresses}
           fileErrors={fileErrors}
           disabled={isUploading}
         />
+
+        <DialogFooter>
+          <Button
+            type="button"
+            onClick={() => handleDocumentsUpload(filesReadyToUpload)}
+            disabled={
+              isUploading ||
+              filesReadyToUpload.length === 0 ||
+              (chunkingStrategy === 'structure_aware' && !profileName)
+            }
+          >
+            <UploadIcon />
+            {isUploading
+              ? t('documentPanel.uploadDocuments.uploadingButton')
+              : t('documentPanel.uploadDocuments.startUpload', {
+                count: filesReadyToUpload.length
+              })}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

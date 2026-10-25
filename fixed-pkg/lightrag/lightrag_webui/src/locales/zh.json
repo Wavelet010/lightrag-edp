@@ -87,6 +87,8 @@
       "tooltip": "上传文档",
       "title": "上传文档",
       "description": "拖拽文件到此处或点击浏览",
+      "startUpload": "开始上传（{{count}} 个文件）",
+      "uploadingButton": "正在上传...",
       "single": {
         "uploading": "正在上传 {{name}}：{{percent}}%",
         "success": "上传成功：\n{{name}} 上传完成",
