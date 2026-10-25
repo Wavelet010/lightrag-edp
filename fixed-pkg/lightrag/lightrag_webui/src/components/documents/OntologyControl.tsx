@@ -19,7 +19,6 @@ import {
   DialogTitle,
   DialogTrigger
 } from '@/components/ui/Dialog'
-import { controlButtonVariant } from '@/lib/constants'
 import { errorMessage } from '@/lib/utils'
 
 const OntologyControl = () => {
@@ -39,9 +38,11 @@ const OntologyControl = () => {
         if (!cancelled) setStatus(nextStatus)
       })
       .catch((error) => {
-        if (!cancelled) toast.error(t('graphPanel.sideBar.ontology.statusFailed'), {
-          description: errorMessage(error)
-        })
+        if (!cancelled) {
+          toast.error(t('documentPanel.ontology.statusFailed'), {
+            description: errorMessage(error)
+          })
+        }
       })
     return () => {
       cancelled = true
@@ -56,9 +57,9 @@ const OntologyControl = () => {
       setStatus(nextStatus)
       setOntology(null)
       setShapes(null)
-      toast.success(t('graphPanel.sideBar.ontology.importSuccess'))
+      toast.success(t('documentPanel.ontology.importSuccess'))
     } catch (error) {
-      toast.error(t('graphPanel.sideBar.ontology.importFailed'), {
+      toast.error(t('documentPanel.ontology.importFailed'), {
         description: errorMessage(error)
       })
     } finally {
@@ -78,9 +79,9 @@ const OntologyControl = () => {
       anchor.click()
       anchor.remove()
       URL.revokeObjectURL(url)
-      toast.success(t('graphPanel.sideBar.ontology.exportSuccess'))
+      toast.success(t('documentPanel.ontology.exportSuccess'))
     } catch (error) {
-      toast.error(t('graphPanel.sideBar.ontology.exportFailed'), {
+      toast.error(t('documentPanel.ontology.exportFailed'), {
         description: errorMessage(error)
       })
     } finally {
@@ -93,26 +94,27 @@ const OntologyControl = () => {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger asChild>
           <Button
-            variant={controlButtonVariant}
-            tooltip={t('graphPanel.sideBar.ontology.importTooltip')}
-            size="icon"
+            variant="outline"
+            tooltip={t('documentPanel.ontology.importTooltip')}
+            side="bottom"
+            size="sm"
           >
-            <FileUpIcon />
+            <FileUpIcon /> {t('documentPanel.ontology.button')}
           </Button>
         </DialogTrigger>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('graphPanel.sideBar.ontology.title')}</DialogTitle>
+            <DialogTitle>{t('documentPanel.ontology.title')}</DialogTitle>
             <DialogDescription>
-              {t('graphPanel.sideBar.ontology.description')}
+              {t('documentPanel.ontology.description')}
             </DialogDescription>
           </DialogHeader>
 
           {status.active && (
             <div className="bg-muted rounded-md p-3 text-sm">
-              <p className="font-medium">{t('graphPanel.sideBar.ontology.active')}</p>
+              <p className="font-medium">{t('documentPanel.ontology.active')}</p>
               <p className="text-muted-foreground mt-1">
-                {t('graphPanel.sideBar.ontology.summary', {
+                {t('documentPanel.ontology.summary', {
                   classes: status.stats?.classCount ?? 0,
                   relations: status.stats?.relationCount ?? 0,
                   constraints: status.stats?.constraintCount ?? 0
@@ -122,7 +124,7 @@ const OntologyControl = () => {
           )}
 
           <label className="grid gap-2 text-sm font-medium">
-            {t('graphPanel.sideBar.ontology.ontologyFile')}
+            {t('documentPanel.ontology.ontologyFile')}
             <input
               className="file:bg-primary file:text-primary-foreground border-input bg-background rounded-md border px-3 py-2 text-sm file:mr-3 file:rounded file:border-0 file:px-2 file:py-1"
               type="file"
@@ -131,7 +133,7 @@ const OntologyControl = () => {
             />
           </label>
           <label className="grid gap-2 text-sm font-medium">
-            {t('graphPanel.sideBar.ontology.shapesFile')}
+            {t('documentPanel.ontology.shapesFile')}
             <input
               className="file:bg-primary file:text-primary-foreground border-input bg-background rounded-md border px-3 py-2 text-sm file:mr-3 file:rounded file:border-0 file:px-2 file:py-1"
               type="file"
@@ -143,21 +145,22 @@ const OntologyControl = () => {
           <DialogFooter>
             <Button onClick={handleImport} disabled={!ontology || !shapes || isLoading}>
               {isLoading
-                ? t('graphPanel.sideBar.ontology.importing')
-                : t('graphPanel.sideBar.ontology.import')}
+                ? t('documentPanel.ontology.importing')
+                : t('documentPanel.ontology.import')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Button
-        variant={controlButtonVariant}
+        variant="outline"
         onClick={handleExport}
         disabled={isExporting}
-        tooltip={t('graphPanel.sideBar.ontology.exportTooltip')}
-        size="icon"
+        tooltip={t('documentPanel.ontology.exportTooltip')}
+        side="bottom"
+        size="sm"
       >
-        <DownloadIcon />
+        <DownloadIcon /> {t('documentPanel.ontology.exportButton')}
       </Button>
     </>
   )

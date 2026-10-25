@@ -380,6 +380,8 @@ def test_carry_over_keys_grouped_by_stage():
         "analyzing_start_time",
         "analyzing_end_time",
         "analyzing_stage_skipped",
+        "edp_profile",
+        "extraction_mode",
     )
 
 

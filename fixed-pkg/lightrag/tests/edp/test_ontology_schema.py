@@ -1,7 +1,9 @@
 import asyncio
 import json
+from types import SimpleNamespace
 
 from lightrag.edp.ontology_export import export_runtime_graph
+from lightrag.lightrag import LightRAG
 from lightrag.operate import _process_json_extraction_result
 from lightrag.ontology_schema import (
     compile_ontology_profile,
@@ -65,6 +67,7 @@ def test_saved_profile_is_workspace_scoped_and_reloadable(tmp_path):
     saved = save_ontology_profile(
         tmp_path, "air_ops", ONTOLOGY, SHAPES, ontology_filename="air.ttl"
     )
+
     loaded = load_ontology_profile(tmp_path, "air_ops")
 
     assert loaded == saved
@@ -80,6 +83,38 @@ def test_saved_profile_is_workspace_scoped_and_reloadable(tmp_path):
         )["profileId"]
         == saved["profileId"]
     )
+
+
+def test_ontology_extraction_is_opt_in_per_document(tmp_path):
+    save_ontology_profile(tmp_path, "air_ops", ONTOLOGY, SHAPES)
+    base_config = {
+        "addon_params": {"language": "English"},
+        "entity_extraction_use_json": False,
+        "_entity_extraction_prompt_profile": {"mode": "default"},
+    }
+    rag = SimpleNamespace(
+        working_dir=str(tmp_path),
+        workspace="air_ops",
+        _build_global_config=lambda: {
+            **base_config,
+            "addon_params": dict(base_config["addon_params"]),
+        },
+    )
+
+    default_config = LightRAG._build_entity_extraction_global_config(rag, "default")
+    ontology_config = LightRAG._build_entity_extraction_global_config(
+        rag, "ontology"
+    )
+
+    assert default_config["entity_extraction_use_json"] is False
+    assert default_config["_entity_extraction_prompt_profile"] == {
+        "mode": "default"
+    }
+    assert ontology_config["entity_extraction_use_json"] is True
+    assert "AirTarget" in ontology_config["_entity_extraction_prompt_profile"][
+        "entity_types_guidance"
+    ]
+    assert "entity_types_guidance" not in base_config["addon_params"]
 
 
 class _GraphStorage:

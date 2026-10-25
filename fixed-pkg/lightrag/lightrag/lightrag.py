@@ -899,20 +899,8 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
             summary_language = DEFAULT_SUMMARY_LANGUAGE
         self._resolved_summary_language = summary_language
 
-        prompt_params = dict(self._addon_params)
-        ontology_profile = load_ontology_profile(self.working_dir, self.workspace)
-        if ontology_profile:
-            # Ontology extraction needs the richer JSON contract so data
-            # properties, exact predicates, evidence spans and confidence can
-            # survive in the extraction cache for instance export.  The
-            # aggregate LightRAG graph remains backward compatible.
-            self.entity_extraction_use_json = True
-            prompt_params["entity_types_guidance"] = ontology_profile[
-                "extractionGuidance"
-            ]
-
         resolved_prompt_profile = resolve_entity_extraction_prompt_profile(
-            prompt_params,
+            self._addon_params,
             self.entity_extraction_use_json,
         )
         self._entity_extraction_prompt_profile = (
@@ -964,6 +952,49 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
             )
             for spec in ROLES
         }
+        return global_config
+
+    def _build_entity_extraction_global_config(
+        self, extraction_mode: str = "default"
+    ) -> dict[str, Any]:
+        """Build an isolated extraction config for one document.
+
+        The active ontology is deliberately opt-in per document.  Keeping the
+        override in a copied global config preserves LightRAG's original
+        extraction mode for default uploads and prevents concurrently processed
+        documents from mutating shared instance prompt state.
+        """
+
+        global_config = self._build_global_config()
+        if extraction_mode == "default":
+            return global_config
+        if extraction_mode != "ontology":
+            raise ValueError(f"Unsupported extraction mode: {extraction_mode}")
+
+        ontology_profile = load_ontology_profile(self.working_dir, self.workspace)
+        if not ontology_profile:
+            raise ValueError(
+                "Ontology extraction was requested but no ontology profile is active"
+            )
+
+        prompt_params = dict(global_config.get("addon_params") or {})
+        prompt_params["entity_types_guidance"] = ontology_profile[
+            "extractionGuidance"
+        ]
+        resolved_prompt_profile = resolve_entity_extraction_prompt_profile(
+            prompt_params,
+            True,
+        )
+        global_config["addon_params"] = prompt_params
+        global_config["entity_extraction_use_json"] = True
+        global_config["_entity_extraction_prompt_profile"] = (
+            validate_entity_extraction_prompt_profile_for_mode(
+                resolved_prompt_profile,
+                True,
+                prompt_params.get("entity_type_prompt_file"),
+            )
+        )
+        global_config["ontology_profile_id"] = ontology_profile.get("profileId")
         return global_config
 
     def _build_role_llm_cache_identity(
@@ -1590,12 +1621,18 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
                 await self._insert_done_with_cleanup()
 
     async def _process_extract_entities(
-        self, chunk: dict[str, Any], pipeline_status=None, pipeline_status_lock=None
+        self,
+        chunk: dict[str, Any],
+        pipeline_status=None,
+        pipeline_status_lock=None,
+        extraction_mode: str = "default",
     ) -> list:
         try:
             chunk_results = await extract_entities(
                 chunk,
-                global_config=self._build_global_config(),
+                global_config=self._build_entity_extraction_global_config(
+                    extraction_mode
+                ),
                 pipeline_status=pipeline_status,
                 pipeline_status_lock=pipeline_status_lock,
                 llm_response_cache=self.llm_response_cache,

@@ -130,7 +130,32 @@
         "loading": "加载模板中...",
         "empty": "无可用模板",
         "selectPlaceholder": "选择模板..."
+      },
+      "extractionMode": {
+        "label": "图谱抽取方式",
+        "default": "默认 LightRAG 抽取",
+        "ontology": "按本体规范抽取",
+        "noOntology": "尚未导入本体规范；可在文件页面点击“本体规范”后导入。"
       }
+    },
+    "ontology": {
+      "button": "本体规范",
+      "title": "本体抽取规范",
+      "description": "导入 OWL/Turtle 本体及其 SHACL 约束。上传文档时可选择默认 LightRAG 抽取或按本体规范抽取。",
+      "importTooltip": "导入本体与约束",
+      "ontologyFile": "本体文件（.ttl）",
+      "shapesFile": "SHACL 约束文件（.ttl）",
+      "active": "当前已启用",
+      "summary": "{{classes}} 个实体类 · {{relations}} 个关系谓词 · {{constraints}} 条约束",
+      "import": "导入并启用",
+      "importing": "正在导入...",
+      "importSuccess": "本体抽取规范已启用",
+      "importFailed": "本体导入失败",
+      "statusFailed": "读取本体状态失败",
+      "exportButton": "下载图谱 JSON",
+      "exportTooltip": "导出含证据的图谱 JSON",
+      "exportSuccess": "图谱 JSON 已导出",
+      "exportFailed": "图谱导出失败"
     },
     "documentManager": {
       "title": "文档管理",
@@ -310,23 +335,6 @@
       },
       "legendControl": {
         "toggleLegend": "切换图例显示"
-      },
-      "ontology": {
-        "title": "本体抽取规范",
-        "description": "导入 OWL/Turtle 本体及其 SHACL 约束。后续文档将按照其中声明的实体类、逻辑谓词、数据属性和值约束进行抽取。",
-        "importTooltip": "导入本体与约束",
-        "ontologyFile": "本体文件（.ttl）",
-        "shapesFile": "SHACL 约束文件（.ttl）",
-        "active": "当前已启用",
-        "summary": "{{classes}} 个实体类 · {{relations}} 个关系谓词 · {{constraints}} 条约束",
-        "import": "导入并启用",
-        "importing": "正在导入...",
-        "importSuccess": "本体抽取规范已启用",
-        "importFailed": "本体导入失败",
-        "statusFailed": "读取本体状态失败",
-        "exportTooltip": "导出含证据的图谱 JSON",
-        "exportSuccess": "图谱 JSON 已导出",
-        "exportFailed": "图谱导出失败"
       }
     },
     "statusIndicator": {

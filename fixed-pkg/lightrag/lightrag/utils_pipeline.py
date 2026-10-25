@@ -278,6 +278,7 @@ _DOC_STATUS_METADATA_CARRY_OVER_KEYS: tuple[str, ...] = (
     "analyzing_end_time",
     "analyzing_stage_skipped",
     "edp_profile",  # EDP parser profile name, set at enqueue time
+    "extraction_mode",  # default LightRAG or opt-in ontology extraction
 )
 
 

@@ -52,6 +52,7 @@ from lightrag.parser.routing import (
     resolve_chunk_options,
     resolve_parser_directives,
 )
+from lightrag.ontology_schema import TurtleProfileError, load_ontology_profile
 from lightrag.utils import (
     generate_track_id,
     move_file_to_parsed_dir,
@@ -97,6 +98,7 @@ temp_prefix = "__tmp__"
 UNKNOWN_FILE_SOURCE = "unknown_source"
 LEGACY_EMPTY_FILE_PATH_SENTINELS = {"", "no-file-path"}
 ARCHIVED_FILE_SUFFIX_RE = re.compile(r"_(?:\d{3}|\d{10,})$")
+ExtractionMode = Literal["default", "ontology"]
 
 
 def normalize_file_path(file_path: str | None) -> str:
@@ -115,6 +117,25 @@ def is_valid_file_source(file_source: str | None) -> bool:
     if file_source is None:
         return False
     return normalize_file_path(file_source) != UNKNOWN_FILE_SOURCE
+
+
+def validate_extraction_mode(rag: LightRAG, extraction_mode: ExtractionMode) -> None:
+    """Fail synchronously when ontology extraction has no active profile."""
+
+    if extraction_mode != "ontology":
+        return
+    try:
+        profile = load_ontology_profile(rag.working_dir, rag.workspace)
+    except TurtleProfileError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if not profile:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Ontology extraction requires an active ontology profile. "
+                "Import ontology and SHACL files before uploading the document."
+            ),
+        )
 
 
 def sanitize_filename(filename: str, input_dir: Path) -> str:
@@ -429,6 +450,10 @@ class InsertTextRequest(BaseModel):
         default=None,
         description="EDP parser profile name (e.g., 'oled_research_v1')",
     )
+    extraction_mode: ExtractionMode = Field(
+        default="default",
+        description="Entity/relation extraction mode: original LightRAG or active ontology constraints",
+    )
 
     @field_validator("text", mode="after")
     @classmethod
@@ -481,6 +506,10 @@ class InsertTextsRequest(BaseModel):
     profile: Optional[str] = Field(
         default=None,
         description="EDP parser profile name (e.g., 'oled_research_v1')",
+    )
+    extraction_mode: ExtractionMode = Field(
+        default="default",
+        description="Shared entity/relation extraction mode for all texts",
     )
 
     @field_validator("texts", mode="after")
@@ -1994,6 +2023,7 @@ async def pipeline_index_texts(
     track_id: str = None,
     chunking: Optional[TextChunkingConfig] = None,
     profile: str | None = None,
+    extraction_mode: ExtractionMode = "default",
 ):
     """Index a list of texts with track_id
 
@@ -2019,7 +2049,7 @@ async def pipeline_index_texts(
         raise ValueError("File sources must be unique by filename")
 
     process_options, chunk_options = _resolve_text_chunking(chunking, rag)
-    extra_meta: dict[str, Any] = {}
+    extra_meta: dict[str, Any] = {"extraction_mode": extraction_mode}
     if profile:
         extra_meta["edp_profile"] = profile
     await rag.apipeline_enqueue_documents(
@@ -2622,6 +2652,7 @@ def create_document_routes(
         chunking: Optional[str] = Form(None),
         profile: Optional[str] = Form(None),
         skip_graph: bool = Form(False),
+        extraction_mode: ExtractionMode = Form("default"),
     ):
         """
         Upload a file to the input directory and index it.
@@ -2716,6 +2747,7 @@ def create_document_routes(
             # loop's ``request_pending`` mechanism picks up our doc
             # after the current batch.
             slot_reserved = await _reserve_enqueue_slot(rag)
+            validate_extraction_mode(rag, extraction_mode)
 
             # Sanitize filename to prevent Path Traversal attacks
             safe_filename = sanitize_filename(file.filename, doc_manager.input_dir)
@@ -2866,7 +2898,9 @@ def create_document_routes(
             # loop's request_pending mechanism.
             async def _indexing_task():
                 try:
-                    extra_meta: dict[str, Any] = {}
+                    extra_meta: dict[str, Any] = {
+                        "extraction_mode": extraction_mode
+                    }
                     resolved_chunk_opts = None
                     if parsed_chunking:
                         _, resolved_chunk_opts = _resolve_text_chunking(parsed_chunking, rag)
@@ -2975,6 +3009,7 @@ def create_document_routes(
                 _resolve_text_chunking(request.chunking, rag)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc))
+            validate_extraction_mode(rag, request.extraction_mode)
 
             # Generate track_id for text insertion
             track_id = generate_track_id("insert")
@@ -2988,6 +3023,7 @@ def create_document_routes(
                         track_id=track_id,
                         chunking=request.chunking,
                         profile=request.profile,
+                        extraction_mode=request.extraction_mode,
                     )
                 finally:
                     await _release_enqueue_slot(rag)
@@ -3100,6 +3136,7 @@ def create_document_routes(
                 _resolve_text_chunking(request.chunking, rag)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc))
+            validate_extraction_mode(rag, request.extraction_mode)
 
             # Generate track_id for texts insertion
             track_id = generate_track_id("insert")
@@ -3113,6 +3150,7 @@ def create_document_routes(
                         track_id=track_id,
                         chunking=request.chunking,
                         profile=request.profile,
+                        extraction_mode=request.extraction_mode,
                     )
                 finally:
                     await _release_enqueue_slot(rag)
