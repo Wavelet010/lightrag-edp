@@ -724,6 +724,8 @@ async def _process_json_extraction_result(
     chunk_key: str,
     timestamp: int,
     file_path: str = "unknown_source",
+    ontology_profile: dict | None = None,
+    source_text: str | None = None,
 ) -> tuple[dict, dict]:
     """Process a JSON-formatted extraction result from LLM.
 
@@ -761,6 +763,10 @@ async def _process_json_extraction_result(
     # and leave a maimed formula. Covers initial extraction, gleaning, and
     # cache-rebuild — all three flow through this parser.
     parsed = repair_vlm_json_escape_damage_nested(parsed, context=chunk_key)
+    if ontology_profile is not None:
+        from lightrag.edp.ontology_validation import filter_ontology_extraction
+
+        parsed = filter_ontology_extraction(parsed, ontology_profile, source_text)
 
     # Process entities
     entities_list = parsed.get("entities", [])
@@ -3473,8 +3479,28 @@ async def extract_entities(
         # Create cache keys collector for batch processing
         cache_keys_collector = []
 
-        if use_json_extraction:
-            # JSON mode: use JSON prompts and pass entity_extraction flag to LLM provider
+        if use_json_extraction and global_config.get("ontology_prompt_templates"):
+            from lightrag.edp.ontology_prompt import render_ontology_prompt
+
+            templates = global_config["ontology_prompt_templates"]
+            render_values = {
+                **context_base,
+                "ontology_guidance": entity_types_guidance,
+                "ontology_turtle": global_config["ontology_turtle"],
+                "input_text": content,
+                "heading_context_block": heading_context_block,
+            }
+            entity_extraction_system_prompt = render_ontology_prompt(
+                templates["system_prompt"], render_values
+            )
+            entity_extraction_user_prompt = render_ontology_prompt(
+                templates["user_prompt"], render_values
+            )
+            entity_continue_extraction_user_prompt = render_ontology_prompt(
+                templates["continue_prompt"], render_values
+            )
+        elif use_json_extraction:
+            # Default JSON mode is unchanged (existing LightRAG behavior).
             entity_extraction_system_prompt = PROMPTS[
                 "entity_extraction_json_system_prompt"
             ].format(**context_base)
@@ -3531,6 +3557,8 @@ async def extract_entities(
                 chunk_key,
                 timestamp,
                 file_path,
+                ontology_profile=global_config.get("ontology_profile"),
+                source_text=content if global_config.get("ontology_profile") else None,
             )
         else:
             maybe_nodes, maybe_edges = await _process_extraction_result(
@@ -3595,6 +3623,8 @@ async def extract_entities(
                     chunk_key,
                     timestamp,
                     file_path,
+                    ontology_profile=global_config.get("ontology_profile"),
+                    source_text=content if global_config.get("ontology_profile") else None,
                 )
             else:
                 glean_nodes, glean_edges = await _process_extraction_result(
