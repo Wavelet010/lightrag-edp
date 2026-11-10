@@ -698,57 +698,84 @@ async def export_runtime_graph(
     }
 
 
-def to_simple_graph_json(payload: dict) -> dict:
-    """Flat ontology exchange: each entity matches name/type/properties/evidence.
+def _extracted_graph_json(payload: dict, *, detailed: bool = False) -> dict:
+    """Return ONLY actual extracted entities and relations.
 
-    The full export remains the default and retains every assertion and source
-    chunk. Only schema-aligned directed relationships appear in simple mode.
+    The active ontology is input configuration, not an extraction result.
+    Never embed ontology classes, predicates, guidance or text chunks in a
+    graph download.  Keep unverified relationships: they are visible in the
+    runtime graph and filtering them by schemaConforms would silently drop
+    legitimate default-mode extraction results.
     """
-    ontology = payload.get("ontology") or {}
-    allowed_types = {
-        str(item.get("name", "")).casefold()
-        for item in ontology.get("classes", [])
-        if isinstance(item, dict) and item.get("name")
-    }
-    entities = [
-        item for item in payload.get("entities", [])
-        if not allowed_types
-        or str(item.get("type") or item.get("sourceType") or "").casefold()
-        in allowed_types
-    ]
-    names = {item["name"] for item in entities}
-    return {
-        "schemaVersion": payload.get("schemaVersion"),
-        "source": payload.get("source"),
-        "ontology": payload.get("ontology"),
-        "entities": [
-            {
-                "name": entity["name"],
-                "type": entity.get("type") or entity.get("sourceType"),
-                "description": entity.get("description") or "",
-                "properties": entity.get("properties") or {},
-                "evidence": entity.get("evidence") or "",
-                "confidence": entity.get("confidence"),
-            }
-            for entity in entities
-        ],
-        "relations": [
-            {
-                "source": rel["sourceEntityId"],
-                "target": rel["targetEntityId"],
-                "predicate": rel["predicate"],
-                "description": rel.get("description") or "",
-                "properties": rel.get("properties") or {},
-                "evidence": rel.get("evidenceQuote") or "",
-                "confidence": rel.get("confidence"),
-            }
-            for rel in payload.get("relations", [])
-            if rel.get("schemaConforms") is True
-            and rel.get("predicate")
-            and rel.get("sourceEntityId") in names
-            and rel.get("targetEntityId") in names
-        ],
-    }
+
+    entities = []
+    for item in payload.get("entities", []) or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        entity = {
+            "name": item["name"],
+            "type": item.get("type") or item.get("sourceType") or "UNKNOWN",
+            "description": item.get("description") or "",
+            "properties": item.get("properties") or {},
+            "evidence": item.get("evidence") or "",
+            "confidence": item.get("confidence"),
+        }
+        if detailed:
+            entity["sourceChunkIds"] = item.get("sourceChunkIds") or []
+            entity["filePaths"] = item.get("filePaths") or []
+            entity["assertions"] = [
+                {
+                    "type": claim.get("ontologyClass"),
+                    "description": claim.get("description") or "",
+                    "properties": claim.get("properties") or {},
+                    "evidence": claim.get("evidenceQuote") or "",
+                    "confidence": claim.get("confidence"),
+                }
+                for claim in item.get("assertions", []) or []
+                if isinstance(claim, dict)
+            ]
+        entities.append(entity)
+
+    names = {entity["name"] for entity in entities}
+    relations = []
+    for item in payload.get("relations", []) or []:
+        if not isinstance(item, dict):
+            continue
+        source = item.get("sourceEntityId") or item.get("source")
+        target = item.get("targetEntityId") or item.get("target")
+        if source not in names or target not in names:
+            continue
+        relation = {
+            "source": source,
+            "target": target,
+            "predicate": item.get("predicate") or "",
+            "description": item.get("description") or "",
+            "properties": item.get("properties") or {},
+            "keywords": item.get("keywords") or [],
+            "evidence": item.get("evidenceQuote") or item.get("evidence") or "",
+            "confidence": item.get("confidence"),
+            "directionStatus": item.get("directionStatus") or "UNVERIFIED",
+        }
+        if detailed:
+            relation["sourceChunkIds"] = item.get("sourceChunkIds") or []
+            relation["filePaths"] = item.get("filePaths") or []
+            relation["schemaConforms"] = item.get("schemaConforms")
+            relation["schemaViolations"] = item.get("schemaViolations") or []
+        relations.append(relation)
+
+    return {"entities": entities, "relations": relations}
+
+
+def to_simple_graph_json(payload: dict) -> dict:
+    """Compact download: current workspace entities, properties, and all edges."""
+
+    return _extracted_graph_json(payload)
+
+
+def to_detailed_graph_json(payload: dict) -> dict:
+    """Detailed download: same entities and edges with per-claim provenance."""
+
+    return _extracted_graph_json(payload, detailed=True)
 
 
 def main():
