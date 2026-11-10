@@ -1,91 +1,129 @@
-# OWL/SHACL 约束抽取与图谱 JSON 导出
+# TTL 本体驱动的实体、属性和关系抽取（main 改造方案）
 
-LightRAG WebUI 的知识图谱页现在支持按工作空间导入 OWL/Turtle 本体和 SHACL
-约束。导入后的规范只用于后续文档的实体、数据属性和关系谓词抽取，不会把本体
-文件本身当作文档建立索引。
+## 1. 功能与模式
 
-## 在 WebUI 中使用
+本方案在 main 基础上保留 publish 的“本体规范”上传弹窗、逐文档抽取方式下拉框，以及图谱 JSON 下载按钮。
 
-1. 打开“文件”页。
-2. 点击文档工具栏中的“本体规范”按钮。
-3. 分别选择语义本体文件和 SHACL 约束文件。文件扩展名应为 `.ttl` 或
-   `.turtle`，采用 UTF-8 编码，单个文件最大 2 MiB。
-4. 点击“导入并启用”。系统会解析 `owl:Class`、`owl:DatatypeProperty`、
-   `owl:ObjectProperty` 以及 `sh:NodeShape`/`sh:property` 约束，并为当前工作
-   空间保存抽取规范。
-5. 打开上传窗口并选择文件后，在“图谱抽取方式”中选择“按本体规范抽取”，然后
-   点击“开始上传”。模型将使用 JSON 抽取模式，并且必须使用本体中声明的类名、
-   数据属性名和对象谓词名，遵循谓词的 domain/range 方向以及 SHACL 的枚举、
-   数据类型、基数和数值范围。
+- 仅上传一个 UTF-8 的 `ontology.ttl`（支持 .ttl/.turtle，最大 2 MiB），不上传 SHACL；
+- **默认 LightRAG 抽取**：不使用已上传的本体、不加载专用 YAML、使用原来的默认抽取逻辑；
+- **本体模式**：读取当前工作空间的本体，将编译出的全部实体类、数据属性、对象关系和用户上传的 TTL 内容作为提示词中的 schema 数据，采用 JSON 格式向抽取模型请求结果；
+- 返回 `entities` 和 `relationships`，在**模型抽取后、写入知识图谱前**再次过滤不在本体中的类、属性和关系及不符合 domain/range 的方向；
+- 不把本体文本当作文档输入，也不允许将 ontology.ttl 中的类名、实例示例当作证据。
 
-“默认 LightRAG 抽取”仍是每次上传的默认选项，即使当前工作空间已导入本体也不会
-自动改变原有抽取行为。本体模式只对本次明确选择它的上传生效；该选择会记录在文档
-元数据的 `extraction_mode` 字段中。
+## 2. 具体操作
 
-已经抽取的旧文档不会自动重跑。需要让旧数据遵循新规范时，应删除并重新导入相应
-文档。
+1. 文件页面点击“本体规范”，上传 `ontology.ttl`，点击“导入并启用”；
+2. 上传业务文档，在“图谱抽取方式”中选择“按上传本体抽取”（可随时改回“默认 LightRAG 抽取”）；
+3. 等待文档状态为 PROCESSED，然后下载完整图谱 JSON 或简洁 JSON；
+4. 本体替换不会自动重跑旧文档。建议删除旧文档再重新上传，以确保候选断言使用同一版模式。
 
-## 导出实例化候选 JSON
-
-点击文件页工具栏中的“下载图谱 JSON”按钮，会下载当前工作空间的完整
-图谱，而不是只导出画布中受最大节点数限制的子图。主要字段如下：
-
-- `ontology`：当前本体编译结果，包括类、数据属性、关系谓词和 SHACL 约束；
-- `entities`：聚合后的图实体、原始图属性，以及从抽取缓存恢复的逐条实体断言；
-- `relations`：优先输出保留原始方向和本体谓词的逐条关系候选；原始抽取缓存不可用
-  时输出 `AGGREGATED_UNDIRECTED_EDGE` 作为安全回退；
-- `evidence`：关系和实体引用的原文分块、文件路径、文档 ID、分块序号及原始属性；
-- `schemaConforms` / `schemaViolations`：谓词是否与当前本体的 domain/range 对齐；
-- `sourceChunkIds`：实体或关系与 `evidence[].chunkId` 之间的稳定关联。
-
-`SCHEMA_ALIGNED` 只表示谓词和方向符合本体结构，不代表相关事实已经过人工核验。
-
-## API
-
-所有接口沿用 LightRAG 的现有鉴权方式。
-
-### 查询当前规范
-
-```http
-GET /ontology
-```
-
-### 导入或替换规范
-
-```http
-POST /ontology/import
-Content-Type: multipart/form-data
-
-ontology=<OWL Turtle 文件>
-shapes=<SHACL Turtle 文件>
-```
-
-流水线忙碌时返回 `409`；文件或 Turtle 结构无效时返回 `400`/`422`。
-
-### 停用规范
-
-```http
-DELETE /ontology
-```
-
-### 下载完整图谱
-
-```http
-GET /graph/export
-Accept: application/json
-```
-
-响应带有 `Content-Disposition: attachment`，文件名包含当前工作空间名称。
-
-### 上传时选择抽取方式
-
-文件上传接口新增 multipart 字段：
+模式选择保存在文档元数据 `extraction_mode` 中，前后端支持单文件和文本接口，处理批次内按文档加载隔离配置。工作空间本体保存在：
 
 ```text
-extraction_mode=default   # 默认，保留 LightRAG 原有抽取方式
-extraction_mode=ontology  # 使用当前工作空间已导入的本体/SHACL 规范
+$WORKING_DIR/ontology_profiles/<workspace>/
+  ontology.ttl
+  profile.json
 ```
 
-`POST /documents/text` 和 `POST /documents/texts` 的 JSON 请求也支持同名字段。选择
-`ontology` 但当前工作空间没有有效本体时，接口会同步返回 `409`，不会把文档放入后台
-处理队列。
+## 3. 专用 YAML 提示词
+
+仓库有配置模板 `prompts/ontology_extraction.yml`，主要字段：
+
+```yaml
+system_prompt: |-
+  本体规范：
+  {{ontology_guidance}}
+  用户上传的 TTL 原文：
+  {{ontology_turtle}}
+  ...
+user_prompt: |-
+  {{heading_context_block}}
+  {{input_text}}
+continue_prompt: |-
+  ...
+```
+
+可按项目需求改写整套专用提示词，不能删去前三个必需占位符（system 内的 `ontology_guidance`/`ontology_turtle`、user 内的 `input_text`）。本体模式每次创建处理配置时重新读 YAML，无需为修改文件专门重启 Python 进程，但**已经处理完成的文件需要重新抽取**。
+
+默认配置路径为 `$PROMPT_DIR/ontology_extraction.yml`。也可在 `.env` 中设置：
+
+```env
+PROMPT_DIR=/app/data/prompts
+ONTOLOGY_EXTRACTION_PROMPT_FILE=/app/data/prompts/ontology_extraction.yml
+ONTOLOGY_MAX_PROMPT_CHARS=30000
+```
+
+其中最后一项限制 *原始 TTL* 在提示词中的最大字符数。编译后完整模式规则独立注入，不会因原始 TTL 过长而被同一限制截断。若显式指定的 YAML 文件不存在或格式错误，本体模式报错而不悄悄切换成默认模式；未显式指定且默认 YAML 不存在时使用内置的本体专用提示词。
+
+### Docker 离线部署
+
+项目的 Docker Compose 默认将宿主机 `./data/prompts` 挂载到容器 `/app/data/prompts`。在已有部署目录中复制模板文件到挂载目录：
+
+```bash
+mkdir -p ./data/prompts
+cp ./prompts/ontology_extraction.yml ./data/prompts/ontology_extraction.yml
+```
+
+请根据实际项目目录调整源文件位置。更新代码或前端需要重新构建镜像/替换离线镜像，**仅编辑已挂载的 YAML 时无需重建镜像**。切换 `.env` 中的提示词文件名需要重启服务才能读取新的环境变量。
+
+## 4. 属性字段与关系结构
+
+本体的数据属性应采用：
+
+```turtle
+:Device_deviceId a owl:DatatypeProperty ;
+    rdfs:domain :Device ;
+    onto:propertyKey "deviceId" ;
+    rdfs:range xsd:string .
+```
+
+抽取输出使用 `deviceId`，而不是资源名 `Device_deviceId`。若未提供 `onto:propertyKey`，才回退到资源的本地名。关系使用 `owl:ObjectProperty`，并根据 `rdfs:domain`/`rdfs:range` 判断可行性。不在本体中的键与谓词会被过滤，不会写入图谱。
+
+示例：
+
+```json
+{
+  "entities": [
+    {
+      "name": "东门摄像机 CAM-4K-001",
+      "type": "Device",
+      "description": "东门监控摄像机",
+      "properties": {
+        "deviceId": "D-001",
+        "batteryPercent": 88,
+        "temperatureC": 31.5
+      },
+      "evidence": "东门摄像机 CAM-4K-001 编号D-001，电量88%，温度31.5°C。",
+      "confidence": 0.96
+    }
+  ],
+  "relationships": [
+    {
+      "source": "东门摄像机 CAM-4K-001",
+      "target": "东门监控区",
+      "predicate": "LOCATED_IN",
+      "description": "摄像机位于东门监控区",
+      "evidence": "东门摄像机 CAM-4K-001 位于东门监控区。",
+      "confidence": 0.94
+    }
+  ]
+}
+```
+
+上面仅为输出格式示例，不代表模型真的读到了该文本。属性必须由原文支持。
+
+## 5. 下载 JSON
+
+- `GET /graph/export?format=full`：保留 publish 的完整图谱候选 JSON（`ontology`、`entities`、`relations`、`evidence`），实体新增便捷的顶层 `type / properties / evidence / confidence`；逐条 `assertions` 仍保留独立的属性冲突及证据。
+- `GET /graph/export?format=simple`：按用户要求的字段扁平化实体属性与证据，关系只输出本体结构匹配的有向候选。
+- `POST /ontology/import`：multipart/form-data 只要 `ontology` 字段。
+- `GET /ontology`：当前工作空间本体与统计。
+- `DELETE /ontology`：停用本体。
+
+无论哪个导出格式，`confidence` 仅是大模型自报的置信度，`schemaConforms` 仅表示结构合规，不等于人工证实。对非结构化文本里无法确定的关系不能因为本体允许就推断其存在。
+
+## 6. 需要注意
+
+此版不是完整 OWL reasoner/SHACL 引擎。TTL 编译器支持项目已有的 Turtle 子集（`owl:Class`、`owl:DatatypeProperty`、`owl:ObjectProperty`、常见 `rdfs:domain/range` 和 `onto:propertyKey` 等），暂不保证支持所有 RDF Turtle 语法、OWL 推理或枚举完整约束。用户提供的 TTL 中 `onto:dataType "enum"` 只标明枚举型，若本体没有给出允许值列表，程序不能凭空判断哪一个枚举值合法。
+
+单条断言的结构化属性保存在抽取缓存及完整 JSON 的 `assertions[].properties` 中。图数据库中实体节点的聚合描述仍沿用 LightRAG 方式；**若需要做强事务属性存储或面向 onto 的精细增量融合，应使用完整导出中的逐断言和证据进行治理，不应直接把聚合后的顶层属性当作已人工审核的事实**。
