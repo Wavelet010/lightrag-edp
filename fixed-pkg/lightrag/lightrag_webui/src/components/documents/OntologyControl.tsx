@@ -25,7 +25,6 @@ const OntologyControl = () => {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [ontology, setOntology] = useState<File | null>(null)
-  const [shapes, setShapes] = useState<File | null>(null)
   const [status, setStatus] = useState<OntologyProfileStatus>({ active: false })
   const [isLoading, setIsLoading] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
@@ -50,13 +49,12 @@ const OntologyControl = () => {
   }, [open, t])
 
   const handleImport = useCallback(async () => {
-    if (!ontology || !shapes) return
+    if (!ontology) return
     setIsLoading(true)
     try {
-      const nextStatus = await importOntologyProfile(ontology, shapes)
+      const nextStatus = await importOntologyProfile(ontology)
       setStatus(nextStatus)
       setOntology(null)
-      setShapes(null)
       toast.success(t('documentPanel.ontology.importSuccess'))
     } catch (error) {
       toast.error(t('documentPanel.ontology.importFailed'), {
@@ -65,12 +63,12 @@ const OntologyControl = () => {
     } finally {
       setIsLoading(false)
     }
-  }, [ontology, shapes, t])
+  }, [ontology, t])
 
-  const handleExport = useCallback(async () => {
+  const handleExport = useCallback(async (format: 'full' | 'simple') => {
     setIsExporting(true)
     try {
-      const { blob, filename } = await exportGraphJson()
+      const { blob, filename } = await exportGraphJson(format)
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
@@ -132,18 +130,8 @@ const OntologyControl = () => {
               onChange={(event) => setOntology(event.target.files?.[0] ?? null)}
             />
           </label>
-          <label className="grid gap-2 text-sm font-medium">
-            {t('documentPanel.ontology.shapesFile')}
-            <input
-              className="file:bg-primary file:text-primary-foreground border-input bg-background rounded-md border px-3 py-2 text-sm file:mr-3 file:rounded file:border-0 file:px-2 file:py-1"
-              type="file"
-              accept=".ttl,.turtle,text/turtle"
-              onChange={(event) => setShapes(event.target.files?.[0] ?? null)}
-            />
-          </label>
-
           <DialogFooter>
-            <Button onClick={handleImport} disabled={!ontology || !shapes || isLoading}>
+            <Button onClick={handleImport} disabled={!ontology || isLoading}>
               {isLoading
                 ? t('documentPanel.ontology.importing')
                 : t('documentPanel.ontology.import')}
@@ -154,13 +142,23 @@ const OntologyControl = () => {
 
       <Button
         variant="outline"
-        onClick={handleExport}
+        onClick={() => handleExport('full')}
         disabled={isExporting}
         tooltip={t('documentPanel.ontology.exportTooltip')}
         side="bottom"
         size="sm"
       >
         <DownloadIcon /> {t('documentPanel.ontology.exportButton')}
+      </Button>
+      <Button
+        variant="outline"
+        onClick={() => handleExport('simple')}
+        disabled={isExporting}
+        tooltip={t('documentPanel.ontology.exportSimpleTooltip')}
+        side="bottom"
+        size="sm"
+      >
+        <DownloadIcon /> {t('documentPanel.ontology.exportSimpleButton')}
       </Button>
     </>
   )
