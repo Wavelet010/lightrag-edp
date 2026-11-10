@@ -44,6 +44,7 @@ import { copyToClipboard } from '@/utils/clipboard'
 
 import { RefreshCwIcon, ActivityIcon, ArrowUpIcon, ArrowDownIcon, RotateCcwIcon, CheckSquareIcon, XIcon, AlertTriangle, Info, CopyIcon } from 'lucide-react'
 import PipelineStatusDialog from '@/components/documents/PipelineStatusDialog'
+import OntologyControl from '@/components/documents/OntologyControl'
 import {
   getStatusBucket,
   getStatusRequestFilters,
@@ -1413,6 +1414,7 @@ export default function DocumentManager() {
           )}
 
           <div className="flex gap-2">
+            <OntologyControl />
             {isSelectionMode && (
               <DeleteDocumentsDialog
                 selectedDocIds={selectedDocIds}

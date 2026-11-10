@@ -142,6 +142,7 @@ from lightrag.addon_params import (
     ObservableAddonParams,
     normalize_addon_params,
 )
+from lightrag.ontology_schema import load_ontology_profile
 from lightrag.llm_roles import (
     ROLE_NAMES,
     ROLES,
@@ -935,9 +936,7 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
         global_config["section_recall_depth"] = int(
             os.getenv("SECTION_RECALL_DEPTH", "1")
         )
-        global_config["section_recall_max"] = int(
-            os.getenv("SECTION_RECALL_MAX", "20")
-        )
+        global_config["section_recall_max"] = int(os.getenv("SECTION_RECALL_MAX", "20"))
         # Inject runtime per-role wrapped LLM funcs (callable; not part of asdict
         # because they live in the private _role_llm_states map). The first
         # _build_global_config() call from __post_init__ runs before the role
@@ -953,6 +952,62 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
             )
             for spec in ROLES
         }
+        return global_config
+
+    def _build_entity_extraction_global_config(
+        self, extraction_mode: str = "default"
+    ) -> dict[str, Any]:
+        """Build an isolated extraction config for one document.
+
+        The active ontology is deliberately opt-in per document.  Keeping the
+        override in a copied global config preserves LightRAG's original
+        extraction mode for default uploads and prevents concurrently processed
+        documents from mutating shared instance prompt state.
+        """
+
+        global_config = self._build_global_config()
+        if extraction_mode == "default":
+            return global_config
+        if extraction_mode != "ontology":
+            raise ValueError(f"Unsupported extraction mode: {extraction_mode}")
+
+        ontology_profile = load_ontology_profile(self.working_dir, self.workspace)
+        if not ontology_profile:
+            raise ValueError(
+                "Ontology extraction was requested but no ontology profile is active"
+            )
+
+        from lightrag.edp.ontology_prompt import (
+            load_ontology_prompt_templates,
+            load_ontology_turtle,
+        )
+
+        # Ontology YAML, not the default ENTITY_TYPE_PROMPT_FILE, controls this
+        # document. Never mutate the shared instance or its default prompts.
+        prompt_params = dict(global_config.get("addon_params") or {})
+        prompt_params.pop("entity_type_prompt_file", None)
+        prompt_params["entity_types_guidance"] = ontology_profile[
+            "extractionGuidance"
+        ]
+        resolved_prompt_profile = resolve_entity_extraction_prompt_profile(
+            prompt_params,
+            True,
+        )
+        global_config["addon_params"] = prompt_params
+        global_config["entity_extraction_use_json"] = True
+        global_config["_entity_extraction_prompt_profile"] = (
+            validate_entity_extraction_prompt_profile_for_mode(
+                resolved_prompt_profile,
+                True,
+                prompt_params.get("entity_type_prompt_file"),
+            )
+        )
+        global_config["ontology_profile"] = ontology_profile
+        global_config["ontology_prompt_templates"] = load_ontology_prompt_templates()
+        global_config["ontology_turtle"] = load_ontology_turtle(
+            self.working_dir, self.workspace
+        )
+        global_config["ontology_profile_id"] = ontology_profile.get("profileId")
         return global_config
 
     def _build_role_llm_cache_identity(
@@ -1579,12 +1634,18 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
                 await self._insert_done_with_cleanup()
 
     async def _process_extract_entities(
-        self, chunk: dict[str, Any], pipeline_status=None, pipeline_status_lock=None
+        self,
+        chunk: dict[str, Any],
+        pipeline_status=None,
+        pipeline_status_lock=None,
+        extraction_mode: str = "default",
     ) -> list:
         try:
             chunk_results = await extract_entities(
                 chunk,
-                global_config=self._build_global_config(),
+                global_config=self._build_entity_extraction_global_config(
+                    extraction_mode
+                ),
                 pipeline_status=pipeline_status,
                 pipeline_status_lock=pipeline_status_lock,
                 llm_response_cache=self.llm_response_cache,
@@ -1822,9 +1883,9 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
                     "source_id": source_id,
                     "tokens": tokens,
                     "chunk_order_index": chunk_order_index,
-                    "full_doc_id": full_doc_id
-                    if full_doc_id is not None
-                    else source_id,
+                    "full_doc_id": (
+                        full_doc_id if full_doc_id is not None else source_id
+                    ),
                     "file_path": file_path,
                     "status": DocStatus.PROCESSED,
                 }
@@ -2176,7 +2237,9 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
         # 2. Clean entity_chunks references + delete orphaned entities
         affected_entities = 0
         entity_names_to_delete: list[str] = []
-        all_entity_names = list(self.entity_chunks._data.keys()) if self.entity_chunks else []
+        all_entity_names = (
+            list(self.entity_chunks._data.keys()) if self.entity_chunks else []
+        )
         for entity_name in all_entity_names:
             stored = await self.entity_chunks.get_by_id(entity_name)
             if not stored or not isinstance(stored, dict):
@@ -2222,8 +2285,11 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
                             [(parts[0], parts[1])]
                         )
 
-        logger.info("Chunk deletion complete: %d entities, %d relations affected",
-                  affected_entities, affected_relations)
+        logger.info(
+            "Chunk deletion complete: %d entities, %d relations affected",
+            affected_entities,
+            affected_relations,
+        )
         return {
             "deleted": deleted_count,
             "affected_entities": affected_entities,
@@ -2242,6 +2308,7 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
         ``fields`` (list of field names synced).
         """
         import logging
+
         _log = logging.getLogger(__name__)
         from lightrag.kg.milvus_impl import MilvusVectorDBStorage
 
@@ -2253,7 +2320,11 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
         chunk_ids = []
         doc_status = await self.doc_status.get_by_id(doc_id)
         if doc_status:
-            cl = doc_status.get("chunks_list") if isinstance(doc_status, dict) else getattr(doc_status, "chunks_list", None)
+            cl = (
+                doc_status.get("chunks_list")
+                if isinstance(doc_status, dict)
+                else getattr(doc_status, "chunks_list", None)
+            )
             if cl:
                 chunk_ids = [cid for cid in cl if cid]
 
@@ -2267,11 +2338,17 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
         try:
             self.chunks_vdb._ensure_collection_loaded()
         except Exception:
-            _log.warning("Failed to load Milvus collection for doc_id=%s", doc_id, exc_info=True)
-            return {"synced": 0, "fields": [], "message": "Failed to load Milvus collection"}
+            _log.warning(
+                "Failed to load Milvus collection for doc_id=%s", doc_id, exc_info=True
+            )
+            return {
+                "synced": 0,
+                "fields": [],
+                "message": "Failed to load Milvus collection",
+            }
 
         for i in range(0, len(chunk_ids), BATCH_SIZE):
-            batch_ids = chunk_ids[i:i + BATCH_SIZE]
+            batch_ids = chunk_ids[i : i + BATCH_SIZE]
             id_list = '", "'.join(batch_ids)
             try:
                 batch_rows = self.chunks_vdb._client.query(
@@ -2290,14 +2367,26 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
                     exc_info=True,
                 )
         if not rows:
-            return {"synced": 0, "fields": [], "message": "Milvus query returned no rows"}
+            return {
+                "synced": 0,
+                "fields": [],
+                "message": "Milvus query returned no rows",
+            }
 
         # Build id→row map
         row_map = {r["id"]: r for r in rows}
 
         # 3. Collect all metadata field names (dynamic fields only)
-        reserved = {"id", "vector", "full_doc_id", "content",
-                     "file_path", "created_at", "distance", "metadata"}
+        reserved = {
+            "id",
+            "vector",
+            "full_doc_id",
+            "content",
+            "file_path",
+            "created_at",
+            "distance",
+            "metadata",
+        }
         all_fields: set[str] = set()
         for r in rows:
             for k in r:
@@ -2305,7 +2394,11 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
                     all_fields.add(k)
 
         if not all_fields:
-            return {"synced": 0, "fields": [], "message": "No dynamic metadata fields found"}
+            return {
+                "synced": 0,
+                "fields": [],
+                "message": "No dynamic metadata fields found",
+            }
 
         # 4. Update JSON KV store for each chunk
         synced = 0
@@ -2328,7 +2421,10 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
 
         logger.info(
             "Synced metadata for %d/%d chunks of %s, fields=%s",
-            synced, len(chunk_ids), doc_id, sorted(all_fields),
+            synced,
+            len(chunk_ids),
+            doc_id,
+            sorted(all_fields),
         )
         return {
             "synced": synced,
@@ -2659,12 +2755,14 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
             # Extract structured data from query result
             raw_data = query_result.raw_data or {}
             raw_data["llm_response"] = {
-                "content": query_result.content
-                if not query_result.is_streaming
-                else None,
-                "response_iterator": query_result.response_iterator
-                if query_result.is_streaming
-                else None,
+                "content": (
+                    query_result.content if not query_result.is_streaming else None
+                ),
+                "response_iterator": (
+                    query_result.response_iterator
+                    if query_result.is_streaming
+                    else None
+                ),
                 "is_streaming": query_result.is_streaming,
             }
 

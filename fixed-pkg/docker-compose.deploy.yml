@@ -22,7 +22,7 @@ services:
       - ./data/rag_storage:/app/data/rag_storage
       - ./data/inputs:/app/data/inputs
       - ./data/tiktoken:/app/data/tiktoken    # tiktoken 离线缓存
-      - ./data/prompts/entity_type:/app/data/prompts/entity_type
+      - ./data/prompts:/app/data/prompts   # 本体专用 YAML 和原有 entity_type 配置均持久化
       - ./lightrag:/app/lightrag:ro          # 源码（只读，更新后重启）
       - ./.env:/app/.env:ro
     environment:

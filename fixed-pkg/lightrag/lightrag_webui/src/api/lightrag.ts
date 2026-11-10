@@ -25,6 +25,24 @@ export type LightragGraphType = {
   edges: LightragEdgeType[]
 }
 
+export type OntologyProfileStatus = {
+  active: boolean
+  profileId?: string
+  workspace?: string
+  importedAt?: string
+  files?: { ontology?: string; shapes?: string }
+  stats?: {
+    classCount?: number
+    relationCount?: number
+    dataPropertyCount?: number
+    constraintCount?: number
+  }
+  classes?: string[]
+  relations?: string[]
+}
+
+export type EntityExtractionMode = 'default' | 'ontology'
+
 export type LightragQueueStatus = {
   available: boolean
   queue_name?: string
@@ -557,6 +575,34 @@ export const queryGraphs = async (
   return response.data
 }
 
+export const getOntologyProfile = async (): Promise<OntologyProfileStatus> => {
+  const response = await axiosInstance.get('/ontology')
+  return response.data
+}
+
+export const importOntologyProfile = async (
+  ontology: File,
+): Promise<OntologyProfileStatus> => {
+  const data = new FormData()
+  data.append('ontology', ontology)
+  const response = await axiosInstance.post('/ontology/import', data, {
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+  return response.data
+}
+
+export const exportGraphJson = async (format: 'full' | 'simple' = 'full'): Promise<{ blob: Blob; filename: string }> => {
+  const response = await axiosInstance.get('/graph/export', { params: { format }, responseType: 'blob' })
+  const disposition = String(response.headers['content-disposition'] || '')
+  const filenameMatch = disposition.match(/filename="?([^";]+)"?/i)
+  return {
+    blob: response.data,
+    filename: filenameMatch?.[1] || 'lightrag-graph.json'
+  }
+}
+
 export const getGraphLabels = async (): Promise<string[]> => {
   const response = await axiosInstance.get('/graph/label/list')
   return response.data
@@ -904,13 +950,15 @@ export const uploadDocument = async (
   onUploadProgress?: (percentCompleted: number) => void,
   chunking?: string,
   profile?: string,
-  skipGraph?: boolean
+  skipGraph?: boolean,
+  extractionMode: EntityExtractionMode = 'default'
 ): Promise<DocActionResponse> => {
   const formData = new FormData()
   formData.append('file', file)
   if (chunking) formData.append('chunking', chunking)
   if (profile) formData.append('profile', profile)
   if (skipGraph) formData.append('skip_graph', 'true')
+  formData.append('extraction_mode', extractionMode)
 
   const response = await axiosInstance.post('/documents/upload', formData, {
     headers: {

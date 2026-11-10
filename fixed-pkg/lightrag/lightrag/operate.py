@@ -724,6 +724,8 @@ async def _process_json_extraction_result(
     chunk_key: str,
     timestamp: int,
     file_path: str = "unknown_source",
+    ontology_profile: dict | None = None,
+    source_text: str | None = None,
 ) -> tuple[dict, dict]:
     """Process a JSON-formatted extraction result from LLM.
 
@@ -761,6 +763,10 @@ async def _process_json_extraction_result(
     # and leave a maimed formula. Covers initial extraction, gleaning, and
     # cache-rebuild — all three flow through this parser.
     parsed = repair_vlm_json_escape_damage_nested(parsed, context=chunk_key)
+    if ontology_profile is not None:
+        from lightrag.edp.ontology_validation import filter_ontology_extraction
+
+        parsed = filter_ontology_extraction(parsed, ontology_profile, source_text)
 
     # Process entities
     entities_list = parsed.get("entities", [])
@@ -868,6 +874,18 @@ async def _process_json_extraction_result(
                 str(rel_data.get("keywords", "")), remove_inner_quotes=True
             )
             edge_keywords = edge_keywords.replace("，", ",")
+            predicate = sanitize_and_normalize_extracted_text(
+                str(rel_data.get("predicate", "")), remove_inner_quotes=True
+            )
+            if predicate:
+                keyword_parts = [
+                    item.strip() for item in edge_keywords.split(",") if item.strip()
+                ]
+                if predicate.casefold() not in {
+                    item.casefold() for item in keyword_parts
+                }:
+                    keyword_parts.insert(0, predicate)
+                edge_keywords = ",".join(keyword_parts)
 
             edge_description = sanitize_and_normalize_extracted_text(
                 str(rel_data.get("description", ""))
@@ -1509,9 +1527,11 @@ async def _rebuild_single_entity(
                 "description": final_description,
                 "entity_type": entity_type,
                 "source_id": GRAPH_FIELD_SEP.join(source_chunk_ids),
-                "file_path": GRAPH_FIELD_SEP.join(file_paths)
-                if file_paths
-                else current_entity.get("file_path", "unknown_source"),
+                "file_path": (
+                    GRAPH_FIELD_SEP.join(file_paths)
+                    if file_paths
+                    else current_entity.get("file_path", "unknown_source")
+                ),
                 "created_at": int(time.time()),
                 "truncate": truncation_info,
             }
@@ -1866,15 +1886,19 @@ async def _rebuild_single_relationship(
     # Update relationship in graph storage
     updated_relationship_data = {
         **current_relationship,
-        "description": final_description
-        if final_description
-        else current_relationship.get("description", ""),
+        "description": (
+            final_description
+            if final_description
+            else current_relationship.get("description", "")
+        ),
         "keywords": combined_keywords,
         "weight": weight,
         "source_id": GRAPH_FIELD_SEP.join(limited_chunk_ids),
-        "file_path": GRAPH_FIELD_SEP.join([fp for fp in file_paths_list if fp])
-        if file_paths_list
-        else current_relationship.get("file_path", "unknown_source"),
+        "file_path": (
+            GRAPH_FIELD_SEP.join([fp for fp in file_paths_list if fp])
+            if file_paths_list
+            else current_relationship.get("file_path", "unknown_source")
+        ),
         "truncate": truncation_info,
     }
 
@@ -3455,8 +3479,28 @@ async def extract_entities(
         # Create cache keys collector for batch processing
         cache_keys_collector = []
 
-        if use_json_extraction:
-            # JSON mode: use JSON prompts and pass entity_extraction flag to LLM provider
+        if use_json_extraction and global_config.get("ontology_prompt_templates"):
+            from lightrag.edp.ontology_prompt import render_ontology_prompt
+
+            templates = global_config["ontology_prompt_templates"]
+            render_values = {
+                **context_base,
+                "ontology_guidance": entity_types_guidance,
+                "ontology_turtle": global_config["ontology_turtle"],
+                "input_text": content,
+                "heading_context_block": heading_context_block,
+            }
+            entity_extraction_system_prompt = render_ontology_prompt(
+                templates["system_prompt"], render_values
+            )
+            entity_extraction_user_prompt = render_ontology_prompt(
+                templates["user_prompt"], render_values
+            )
+            entity_continue_extraction_user_prompt = render_ontology_prompt(
+                templates["continue_prompt"], render_values
+            )
+        elif use_json_extraction:
+            # Default JSON mode is unchanged (existing LightRAG behavior).
             entity_extraction_system_prompt = PROMPTS[
                 "entity_extraction_json_system_prompt"
             ].format(**context_base)
@@ -3513,6 +3557,8 @@ async def extract_entities(
                 chunk_key,
                 timestamp,
                 file_path,
+                ontology_profile=global_config.get("ontology_profile"),
+                source_text=content if global_config.get("ontology_profile") else None,
             )
         else:
             maybe_nodes, maybe_edges = await _process_extraction_result(
@@ -3577,6 +3623,8 @@ async def extract_entities(
                     chunk_key,
                     timestamp,
                     file_path,
+                    ontology_profile=global_config.get("ontology_profile"),
+                    source_text=content if global_config.get("ontology_profile") else None,
                 )
             else:
                 glean_nodes, glean_edges = await _process_extraction_result(
@@ -4263,7 +4311,6 @@ async def extract_keywords_only(
     return hl_keywords, ll_keywords
 
 
-
 async def _get_vector_context(
     query: str,
     chunks_vdb: BaseVectorStorage,
@@ -4297,6 +4344,7 @@ async def _get_vector_context(
         filter_expr: str | None = None
         if metadata_filter:
             from lightrag.edp.filter_builder import FilterBuilder
+
             parsed = FilterBuilder.parse(metadata_filter, meta_prefix=True)
             if not parsed.is_empty:
                 filter_expr = parsed.expr
@@ -4311,7 +4359,8 @@ async def _get_vector_context(
         except Exception:
             logger.warning(
                 "Metadata filter query failed (expr=%s), falling back to unfiltered",
-                filter_expr, exc_info=True,
+                filter_expr,
+                exc_info=True,
             )
             raw_results = []
 
@@ -4395,6 +4444,7 @@ async def _expand_section_chunks(
     # 2. Scan text_chunks for siblings (use JSON file directly)
     import json as _json_recall
     import os as _os_recall
+
     expanded_ids = set(hit_ids)
     try:
         # Get working dir from global config or try env var
@@ -4407,7 +4457,9 @@ async def _expand_section_chunks(
             return chunks
         # Respect workspace isolation if configured
         workspace = getattr(text_chunks_db, "workspace", None) or ""
-        ws_dir = _os_recall.path.join(working_dir, workspace) if workspace else working_dir
+        ws_dir = (
+            _os_recall.path.join(working_dir, workspace) if workspace else working_dir
+        )
         chunks_file = _os_recall.path.join(ws_dir, "kv_store_text_chunks.json")
         if _os_recall.path.exists(chunks_file):
             with open(chunks_file, "r", encoding="utf-8") as _f:
@@ -4439,10 +4491,12 @@ async def _expand_section_chunks(
         return chunks
 
     # Sort by section_id → chunk_order_index
-    expanded_list.sort(key=lambda c: (
-        c.get("section_id", ""),
-        c.get("chunk_order_index", 0),
-    ))
+    expanded_list.sort(
+        key=lambda c: (
+            c.get("section_id", ""),
+            c.get("chunk_order_index", 0),
+        )
+    )
 
     # 4. Build result dicts
     seen = set(hit_ids)
@@ -5941,6 +5995,7 @@ async def naive_query(
     # the expanded siblings.
     if len(chunks) > (query_param.chunk_top_k or 0):
         from dataclasses import replace
+
         query_param = replace(query_param, chunk_top_k=len(chunks))
 
     if len(chunks) == 0:

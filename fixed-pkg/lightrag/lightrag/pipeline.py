@@ -612,8 +612,9 @@ class _PipelineMixin:
             source_file = _read_source_file(content_data)
             if source_file:
                 metadata["source_file"] = source_file
-            # Preserve extra metadata (e.g., edp_profile) so it's visible via /documents/paginated.
-            for _extra_key in ("edp_profile",):
+            # Preserve durable per-document choices so they are visible via
+            # /documents/paginated and survive every status transition.
+            for _extra_key in ("edp_profile", "extraction_mode"):
                 _extra_val = content_data.get(_extra_key)
                 if _extra_val:
                     metadata[_extra_key] = _extra_val
@@ -841,11 +842,12 @@ class _PipelineMixin:
                     full_docs_data[doc_id]["chunk_options"] = contents[doc_id][
                         "chunk_options"
                     ]
-                # Preserve extra metadata (e.g., edp_profile) merged by _add_content.
-                if contents[doc_id].get("edp_profile"):
-                    full_docs_data[doc_id]["edp_profile"] = contents[doc_id][
-                        "edp_profile"
-                    ]
+                # Preserve extra metadata merged by _add_content.
+                for _extra_key in ("edp_profile", "extraction_mode"):
+                    if contents[doc_id].get(_extra_key):
+                        full_docs_data[doc_id][_extra_key] = contents[doc_id][
+                            _extra_key
+                        ]
             await self.full_docs.upsert(full_docs_data)
             # Persist data to disk immediately
             await self.full_docs.index_done_callback()
@@ -2077,6 +2079,7 @@ class _PipelineMixin:
         extraction_meta: dict[str, Any] = {}
         chunk_results: list = []
         doc_process_opts = parse_process_options("")
+        extraction_mode = "default"
 
         def get_failed_chunk_snapshot() -> tuple[list[str], int]:
             if chunks:
@@ -2096,6 +2099,15 @@ class _PipelineMixin:
                         content_data=content_data,
                     )
                     status_doc.file_path = file_path
+
+                extraction_mode = str(
+                    (content_data or {}).get("extraction_mode") or "default"
+                ).strip()
+                if extraction_mode not in {"default", "ontology"}:
+                    raise ValueError(
+                        f"Unsupported extraction mode: {extraction_mode}"
+                    )
+                extraction_meta["extraction_mode"] = extraction_mode
 
                 # Check for cancellation before starting document processing.
                 # file_path is resolved before this check so queued documents
@@ -2756,6 +2768,7 @@ class _PipelineMixin:
                             chunks,
                             ctx.pipeline_status,
                             ctx.pipeline_status_lock,
+                            extraction_mode=extraction_mode,
                         )
                     )
                     chunk_results = await entity_relation_task

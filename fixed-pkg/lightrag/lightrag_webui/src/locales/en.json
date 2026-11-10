@@ -87,6 +87,8 @@
       "tooltip": "Upload documents",
       "title": "Upload Documents",
       "description": "Drag and drop your documents here or click to browse.",
+      "startUpload": "Start upload ({{count}} files)",
+      "uploadingButton": "Uploading...",
       "single": {
         "uploading": "Uploading {{name}}: {{percent}}%",
         "success": "Upload Success:\n{{name}} uploaded successfully",
@@ -130,7 +132,33 @@
         "loading": "Loading profiles...",
         "empty": "No profiles available",
         "selectPlaceholder": "Select a profile..."
+      },
+      "extractionMode": {
+        "label": "Graph extraction",
+        "default": "Default LightRAG extraction",
+        "ontology": "Extract with uploaded ontology",
+        "noOntology": "No ontology profile is active. Import one from the Ontology button on this page."
       }
+    },
+    "ontology": {
+      "button": "Ontology",
+      "title": "Ontology extraction profile",
+      "description": "Upload a single OWL/Turtle ontology (ontology.ttl); SHACL is not required. Choose default or ontology extraction per document and download full or simple graph JSON.",
+      "importTooltip": "Upload ontology.ttl",
+      "ontologyFile": "Ontology file (.ttl)",
+      "active": "Active profile",
+      "summary": "{{classes}} classes · {{relations}} predicates · {{properties}} data properties",
+      "import": "Import profile",
+      "importing": "Importing...",
+      "importSuccess": "Ontology profile imported",
+      "importFailed": "Ontology import failed",
+      "statusFailed": "Failed to read ontology status",
+      "exportButton": "Download graph JSON",
+      "exportTooltip": "Export graph JSON with evidence",
+      "exportSuccess": "Graph JSON exported",
+      "exportFailed": "Graph export failed",
+      "exportSimpleButton": "Download simple JSON",
+      "exportSimpleTooltip": "Export entities with typed properties and evidence, plus directed relations"
     },
     "documentManager": {
       "title": "Document Management",
