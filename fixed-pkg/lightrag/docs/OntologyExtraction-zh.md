@@ -53,7 +53,7 @@ ONTOLOGY_EXTRACTION_PROMPT_FILE=/app/data/prompts/ontology_extraction.yml
 ONTOLOGY_MAX_PROMPT_CHARS=30000
 ```
 
-其中最后一项限制 *原始 TTL* 在提示词中的最大字符数。编译后完整模式规则独立注入，不会因原始 TTL 过长而被同一限制截断。若显式指定的 YAML 文件不存在或格式错误，本体模式报错而不悄悄切换成默认模式；未显式指定且默认 YAML 不存在时使用内置的本体专用提示词。
+其中最后一项限制 *原始 TTL* 在提示词中的最大字符数。编译后完整模式规则独立注入，不会因原始 TTL 过长而被同一限制截断。若显式指定的 YAML 文件不存在或格式错误，本体模式报错而不悄悄切换成默认模式；未显式指定且 PROMPT_DIR 下的默认 YAML 不存在时，优先读取仓库自带的 `prompts/ontology_extraction.yml`，若仓库模板也不可用才使用内置专用提示词。
 
 ### Docker 离线部署
 
