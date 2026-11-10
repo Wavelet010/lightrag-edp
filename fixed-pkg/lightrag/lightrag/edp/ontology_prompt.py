@@ -80,6 +80,13 @@ def load_ontology_prompt_templates() -> dict[str, str]:
     path = Path(configured) if configured else prompt_dir / "ontology_extraction.yml"
     if configured and not path.is_absolute():
         path = prompt_dir / path
+    if not configured and not path.is_file():
+        # The offline deployment bind-mounts ./lightrag into /app/lightrag;
+        # use its repository YAML as a ready-to-edit default when the prompt
+        # volume has not been populated yet.
+        bundled = Path(__file__).resolve().parents[2] / "prompts" / "ontology_extraction.yml"
+        if bundled.is_file():
+            path = bundled
     if not path.is_file():
         if configured:
             raise FileNotFoundError(f"Ontology extraction YAML not found: {path}")
