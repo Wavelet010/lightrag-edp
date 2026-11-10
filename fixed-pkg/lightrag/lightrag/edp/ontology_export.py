@@ -704,6 +704,19 @@ def to_simple_graph_json(payload: dict) -> dict:
     The full export remains the default and retains every assertion and source
     chunk. Only schema-aligned directed relationships appear in simple mode.
     """
+    ontology = payload.get("ontology") or {}
+    allowed_types = {
+        str(item.get("name", "")).casefold()
+        for item in ontology.get("classes", [])
+        if isinstance(item, dict) and item.get("name")
+    }
+    entities = [
+        item for item in payload.get("entities", [])
+        if not allowed_types
+        or str(item.get("type") or item.get("sourceType") or "").casefold()
+        in allowed_types
+    ]
+    names = {item["name"] for item in entities}
     return {
         "schemaVersion": payload.get("schemaVersion"),
         "source": payload.get("source"),
@@ -717,7 +730,7 @@ def to_simple_graph_json(payload: dict) -> dict:
                 "evidence": entity.get("evidence") or "",
                 "confidence": entity.get("confidence"),
             }
-            for entity in payload.get("entities", [])
+            for entity in entities
         ],
         "relations": [
             {
@@ -732,6 +745,8 @@ def to_simple_graph_json(payload: dict) -> dict:
             for rel in payload.get("relations", [])
             if rel.get("schemaConforms") is True
             and rel.get("predicate")
+            and rel.get("sourceEntityId") in names
+            and rel.get("targetEntityId") in names
         ],
     }
 
