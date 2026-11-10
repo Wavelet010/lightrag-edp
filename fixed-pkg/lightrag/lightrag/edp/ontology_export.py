@@ -443,6 +443,12 @@ async def export_runtime_graph(
             parsed = _parse_cached_json(cache.get("return"))
             if not parsed:
                 continue
+            if ontology_profile:
+                from lightrag.edp.ontology_validation import filter_ontology_extraction
+
+                parsed = filter_ontology_extraction(
+                    parsed, ontology_profile, str(chunk.get("content") or "")
+                )
             for ordinal, item in enumerate(parsed.get("entities", []) or []):
                 if not isinstance(item, dict):
                     continue
@@ -554,11 +560,27 @@ async def export_runtime_graph(
         attrs = nodes_by_id[name]
         entity_type = str(attrs.get("entity_type") or "UNKNOWN")
         ontology_class = class_lookup.get(entity_type.casefold())
+        claims = sorted(
+            entity_assertions.get(name, []),
+            key=lambda item: (item.get("confidence") or 0),
+            reverse=True,
+        )
+        # The flattened values are convenient for downstream JSON consumers;
+        # all per-chunk conflicting claims remain in assertions for review.
+        selected_properties: dict[str, Any] = {}
+        for claim in claims:
+            for key, value in (claim.get("properties") or {}).items():
+                selected_properties.setdefault(key, value)
+        leading = next((a for a in claims if a.get("evidenceQuote")), {})
         entities.append(
             {
                 "sourceEntityId": name,
                 "name": name,
+                "type": ontology_class["name"] if ontology_class else entity_type,
                 "sourceType": entity_type,
+                "properties": selected_properties,
+                "evidence": leading.get("evidenceQuote") or "",
+                "confidence": leading.get("confidence"),
                 "ontologyClassUri": (
                     ontology_class.get("uri") if ontology_class else None
                 ),
@@ -566,8 +588,7 @@ async def export_runtime_graph(
                 "sourceChunkIds": node_chunks.get(name, []),
                 "filePaths": _parts(attrs.get("file_path")),
                 "assertions": sorted(
-                    entity_assertions.get(name, []),
-                    key=lambda item: item["sourceAssertionId"],
+                    claims, key=lambda item: item["sourceAssertionId"]
                 ),
                 "rawAttributes": attrs,
             }
@@ -653,6 +674,44 @@ async def export_runtime_graph(
         "entities": entities,
         "relations": relations,
         "evidence": evidence,
+    }
+
+
+def to_simple_graph_json(payload: dict) -> dict:
+    """Flat ontology exchange: each entity matches name/type/properties/evidence.
+
+    The full export remains the default and retains every assertion and source
+    chunk. Only schema-aligned directed relationships appear in simple mode.
+    """
+    return {
+        "schemaVersion": payload.get("schemaVersion"),
+        "source": payload.get("source"),
+        "ontology": payload.get("ontology"),
+        "entities": [
+            {
+                "name": entity["name"],
+                "type": entity.get("type") or entity.get("sourceType"),
+                "description": entity.get("description") or "",
+                "properties": entity.get("properties") or {},
+                "evidence": entity.get("evidence") or "",
+                "confidence": entity.get("confidence"),
+            }
+            for entity in payload.get("entities", [])
+        ],
+        "relations": [
+            {
+                "source": rel["sourceEntityId"],
+                "target": rel["targetEntityId"],
+                "predicate": rel["predicate"],
+                "description": rel.get("description") or "",
+                "properties": rel.get("properties") or {},
+                "evidence": rel.get("evidenceQuote") or "",
+                "confidence": rel.get("confidence"),
+            }
+            for rel in payload.get("relations", [])
+            if rel.get("schemaConforms") is True
+            and rel.get("predicate")
+        ],
     }
 
 
