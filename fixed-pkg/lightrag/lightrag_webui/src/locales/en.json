@@ -153,12 +153,12 @@
       "importSuccess": "Ontology profile imported",
       "importFailed": "Ontology import failed",
       "statusFailed": "Failed to read ontology status",
-      "exportButton": "Download graph JSON",
-      "exportTooltip": "Export graph JSON with evidence",
+      "exportButton": "Download extracted JSON",
+      "exportTooltip": "Download only entities, attributes and relations in the current workspace (including unverified relations)",
       "exportSuccess": "Graph JSON exported",
       "exportFailed": "Graph export failed",
-      "exportSimpleButton": "Download simple JSON",
-      "exportSimpleTooltip": "Export entities with typed properties and evidence, plus directed relations"
+      "exportSimpleButton": "Download detailed JSON",
+      "exportSimpleTooltip": "Download entities and relations with provenance, without ontology definitions"
     },
     "documentManager": {
       "title": "Document Management",
