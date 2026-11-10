@@ -417,6 +417,21 @@ async def export_runtime_graph(
 
     ordered_chunk_ids = sorted(all_chunk_ids)
     chunks_by_id = await _get_records_by_ids(rag.text_chunks, ordered_chunk_ids)
+    # Keep default-mode extraction candidates untouched when an ontology is
+    # active for the same workspace: only validate cached ontology documents.
+    full_docs_storage = getattr(rag, "full_docs", None)
+    doc_modes: dict[str, str] = {}
+    if full_docs_storage is not None:
+        full_doc_ids = sorted({
+            str(chunk.get("full_doc_id"))
+            for chunk in chunks_by_id.values()
+            if isinstance(chunk, dict) and chunk.get("full_doc_id")
+        })
+        doc_records = await _get_records_by_ids(full_docs_storage, full_doc_ids)
+        doc_modes = {
+            key: str(value.get("extraction_mode") or "default")
+            for key, value in doc_records.items() if isinstance(value, dict)
+        }
     cache_ids: list[str] = []
     for chunk_id in ordered_chunk_ids:
         chunk = chunks_by_id.get(chunk_id, {})
@@ -443,7 +458,13 @@ async def export_runtime_graph(
             parsed = _parse_cached_json(cache.get("return"))
             if not parsed:
                 continue
-            if ontology_profile:
+            should_validate = (
+                ontology_profile is not None
+                and (full_docs_storage is None or doc_modes.get(
+                    str(chunk.get("full_doc_id")), "default"
+                ) == "ontology")
+            )
+            if should_validate:
                 from lightrag.edp.ontology_validation import filter_ontology_extraction
 
                 parsed = filter_ontology_extraction(
