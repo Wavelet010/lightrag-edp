@@ -133,7 +133,7 @@ def validate_extraction_mode(rag: LightRAG, extraction_mode: ExtractionMode) -> 
             status_code=409,
             detail=(
                 "Ontology extraction requires an active ontology profile. "
-                "Import ontology and SHACL files before uploading the document."
+                "Import one ontology.ttl file before uploading the document."
             ),
         )
 
