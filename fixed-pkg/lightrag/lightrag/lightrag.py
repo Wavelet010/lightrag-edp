@@ -977,7 +977,15 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
                 "Ontology extraction was requested but no ontology profile is active"
             )
 
+        from lightrag.edp.ontology_prompt import (
+            load_ontology_prompt_templates,
+            load_ontology_turtle,
+        )
+
+        # Ontology YAML, not the default ENTITY_TYPE_PROMPT_FILE, controls this
+        # document. Never mutate the shared instance or its default prompts.
         prompt_params = dict(global_config.get("addon_params") or {})
+        prompt_params.pop("entity_type_prompt_file", None)
         prompt_params["entity_types_guidance"] = ontology_profile[
             "extractionGuidance"
         ]
@@ -993,6 +1001,11 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
                 True,
                 prompt_params.get("entity_type_prompt_file"),
             )
+        )
+        global_config["ontology_profile"] = ontology_profile
+        global_config["ontology_prompt_templates"] = load_ontology_prompt_templates()
+        global_config["ontology_turtle"] = load_ontology_turtle(
+            self.working_dir, self.workspace
         )
         global_config["ontology_profile_id"] = ontology_profile.get("profileId")
         return global_config
