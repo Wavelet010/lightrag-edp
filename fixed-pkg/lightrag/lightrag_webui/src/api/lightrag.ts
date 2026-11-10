@@ -593,7 +593,7 @@ export const importOntologyProfile = async (
   return response.data
 }
 
-export const exportGraphJson = async (format: 'full' | 'simple' = 'full'): Promise<{ blob: Blob; filename: string }> => {
+export const exportGraphJson = async (format: 'full' | 'simple' = 'simple'): Promise<{ blob: Blob; filename: string }> => {
   const response = await axiosInstance.get('/graph/export', { params: { format }, responseType: 'blob' })
   const disposition = String(response.headers['content-disposition'] || '')
   const filenameMatch = disposition.match(/filename="?([^";]+)"?/i)
