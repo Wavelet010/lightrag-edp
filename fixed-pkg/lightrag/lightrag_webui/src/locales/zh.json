@@ -136,19 +136,18 @@
       "extractionMode": {
         "label": "图谱抽取方式",
         "default": "默认 LightRAG 抽取",
-        "ontology": "按本体规范抽取",
+        "ontology": "按上传本体抽取",
         "noOntology": "尚未导入本体规范；可在文件页面点击“本体规范”后导入。"
       }
     },
     "ontology": {
       "button": "本体规范",
       "title": "本体抽取规范",
-      "description": "导入 OWL/Turtle 本体及其 SHACL 约束。上传文档时可选择默认 LightRAG 抽取或按本体规范抽取。",
-      "importTooltip": "导入本体与约束",
+      "description": "只需上传 OWL/Turtle 本体（ontology.ttl），无需 SHACL。上传文档时可选择默认模式或本体抽取模式，支持下载完整图谱 JSON 与简洁 JSON。",
+      "importTooltip": "上传 ontology.ttl 本体文件",
       "ontologyFile": "本体文件（.ttl）",
-      "shapesFile": "SHACL 约束文件（.ttl）",
       "active": "当前已启用",
-      "summary": "{{classes}} 个实体类 · {{relations}} 个关系谓词 · {{constraints}} 条约束",
+      "summary": "{{classes}} 个实体类 · {{relations}} 个关系谓词 · {{properties}} 个数据属性",
       "import": "导入并启用",
       "importing": "正在导入...",
       "importSuccess": "本体抽取规范已启用",
@@ -157,7 +156,9 @@
       "exportButton": "下载图谱 JSON",
       "exportTooltip": "导出含证据的图谱 JSON",
       "exportSuccess": "图谱 JSON 已导出",
-      "exportFailed": "图谱导出失败"
+      "exportFailed": "图谱导出失败",
+      "exportSimpleButton": "下载简洁 JSON",
+      "exportSimpleTooltip": "导出包含实体类型、结构化属性、证据与关系的简洁 JSON"
     },
     "documentManager": {
       "title": "文档管理",
