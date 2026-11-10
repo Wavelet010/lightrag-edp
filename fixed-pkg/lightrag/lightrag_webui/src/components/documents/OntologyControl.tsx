@@ -115,7 +115,7 @@ const OntologyControl = () => {
                 {t('documentPanel.ontology.summary', {
                   classes: status.stats?.classCount ?? 0,
                   relations: status.stats?.relationCount ?? 0,
-                  constraints: status.stats?.constraintCount ?? 0
+                  properties: status.stats?.dataPropertyCount ?? 0
                 })}
               </p>
             </div>
