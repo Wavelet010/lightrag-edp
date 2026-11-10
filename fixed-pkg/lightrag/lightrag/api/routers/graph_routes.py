@@ -6,7 +6,7 @@ import asyncio
 import json
 import traceback
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -172,23 +172,17 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
     @router.post("/ontology/import", dependencies=[Depends(combined_auth)])
     async def import_ontology_profile(
         ontology: UploadFile = File(...),
-        shapes: UploadFile = File(...),
     ):
-        """Import OWL/Turtle semantics and SHACL constraints for extraction."""
+        """Import one OWL/Turtle ontology for schema-guided extraction."""
 
         await check_pipeline_busy_or_raise(rag)
-        ontology_text, shapes_text = await asyncio.gather(
-            _read_turtle_upload(ontology, "Ontology"),
-            _read_turtle_upload(shapes, "SHACL"),
-        )
+        ontology_text = await _read_turtle_upload(ontology, "Ontology")
         try:
             profile = save_ontology_profile(
                 rag.working_dir,
                 rag.workspace,
                 ontology_text,
-                shapes_text,
                 ontology_filename=ontology.filename or "ontology.ttl",
-                shapes_filename=shapes.filename or "shapes.ttl",
             )
             # ObservableAddonParams marks the derived prompt cache dirty.  The
             # next document extraction reloads the just-committed profile.
@@ -212,14 +206,18 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
         return {"active": False, "removed": removed}
 
     @router.get("/graph/export", dependencies=[Depends(combined_auth)])
-    async def export_graph_json():
-        """Download all graph entities, relations and supporting evidence."""
+    async def export_graph_json(format: Literal["full", "simple"] = Query("full")):
+        """Download the evidence-rich graph or simplified schema-aligned entities."""
 
         try:
             profile = load_ontology_profile(rag.working_dir, rag.workspace)
             payload = await export_runtime_graph(rag, profile)
+            if format == "simple":
+                from lightrag.edp.ontology_export import to_simple_graph_json
+
+                payload = to_simple_graph_json(payload)
             workspace = str(rag.workspace or "default")
-            filename = f"lightrag-graph-{workspace}.json"
+            filename = f"lightrag-graph-{workspace}-{format}.json"
             return Response(
                 content=json.dumps(payload, ensure_ascii=False, indent=2),
                 media_type="application/json",
