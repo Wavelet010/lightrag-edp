@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+pytestmark = pytest.mark.offline
+
 from lightrag.edp.ontology_export import to_simple_graph_json
 from lightrag.edp.ontology_prompt import (
     load_ontology_prompt_templates,
