@@ -136,19 +136,18 @@
       "extractionMode": {
         "label": "Graph extraction",
         "default": "Default LightRAG extraction",
-        "ontology": "Ontology-constrained extraction",
+        "ontology": "Extract with uploaded ontology",
         "noOntology": "No ontology profile is active. Import one from the Ontology button on this page."
       }
     },
     "ontology": {
       "button": "Ontology",
       "title": "Ontology extraction profile",
-      "description": "Import an OWL/Turtle ontology and its SHACL constraints. Choose default LightRAG or ontology-constrained extraction for each upload.",
-      "importTooltip": "Import ontology and constraints",
+      "description": "Upload a single OWL/Turtle ontology (ontology.ttl); SHACL is not required. Choose default or ontology extraction per document and download full or simple graph JSON.",
+      "importTooltip": "Upload ontology.ttl",
       "ontologyFile": "Ontology file (.ttl)",
-      "shapesFile": "SHACL constraints file (.ttl)",
       "active": "Active profile",
-      "summary": "{{classes}} classes · {{relations}} predicates · {{constraints}} constraints",
+      "summary": "{{classes}} classes · {{relations}} predicates · {{properties}} data properties",
       "import": "Import profile",
       "importing": "Importing...",
       "importSuccess": "Ontology profile imported",
@@ -157,7 +156,9 @@
       "exportButton": "Download graph JSON",
       "exportTooltip": "Export graph JSON with evidence",
       "exportSuccess": "Graph JSON exported",
-      "exportFailed": "Graph export failed"
+      "exportFailed": "Graph export failed",
+      "exportSimpleButton": "Download simple JSON",
+      "exportSimpleTooltip": "Export entities with typed properties and evidence, plus directed relations"
     },
     "documentManager": {
       "title": "Document Management",
