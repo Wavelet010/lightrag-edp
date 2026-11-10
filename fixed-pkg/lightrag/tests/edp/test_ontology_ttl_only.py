@@ -6,7 +6,10 @@ import pytest
 
 pytestmark = pytest.mark.offline
 
-from lightrag.edp.ontology_export import to_simple_graph_json
+from lightrag.edp.ontology_export import (
+    to_detailed_graph_json,
+    to_simple_graph_json,
+)
 from lightrag.edp.ontology_prompt import (
     load_ontology_prompt_templates,
     load_ontology_turtle,
@@ -121,22 +124,79 @@ def test_default_prompt_is_isolated_from_ontology_yaml(tmp_path, monkeypatch):
         load_ontology_prompt_templates()
 
 
-def test_simple_graph_json_matches_requested_entity_fields():
+def test_graph_download_contains_only_extracted_entities_and_relations():
+    """Export cannot leak schema definitions or drop valid graph edges."""
+
     data = {
-        "schemaVersion": "2.0", "source": {"workspace": "demo"},
-        "ontology": {}, "entities": [
-            {"name": "摄像机D-1", "type": "Device", "description": "设备",
-             "properties": {"deviceId": "D-1"}, "evidence": "编号D-1",
-             "confidence": 0.96}
+        "schemaVersion": "2.0",
+        "source": {"workspace": "demo"},
+        # A deliberately different profile must not filter runtime graph nodes.
+        "ontology": {"classes": [{"name": "AirTarget"}]},
+        "evidence": [{"content": "ontology input and source chunks"}],
+        "entities": [
+            {
+                "name": "摄像机D-1", "type": "Device", "description": "园区设备",
+                "properties": {"deviceId": "D-1", "batteryPercent": 88},
+                "evidence": "摄像机D-1的电量88%", "confidence": 0.96,
+                "sourceChunkIds": ["chunk-1"], "filePaths": ["report.txt"],
+                "assertions": [{
+                    "ontologyClass": "Device", "properties": {"batteryPercent": 88},
+                    "evidenceQuote": "摄像机D-1的电量88%", "confidence": 0.96,
+                }],
+            },
+            {"name": "东门监控区", "type": "Zone", "properties": {}},
+            {"name": "北门网关", "type": "Gateway", "properties": {}},
         ],
         "relations": [
-            {"sourceEntityId": "摄像机D-1", "targetEntityId": "东门监控区",
-             "predicate": "LOCATED_IN", "description": "位于", "schemaConforms": True},
-            {"sourceEntityId": "a", "targetEntityId": "b", "predicate": "FAKE",
-             "schemaConforms": False}
+            {
+                "sourceEntityId": "摄像机D-1", "targetEntityId": "东门监控区",
+                "predicate": "LOCATED_IN", "description": "位于",
+                "schemaConforms": True, "directionStatus": "SCHEMA_ALIGNED",
+            },
+            {
+                "sourceEntityId": "北门网关", "targetEntityId": "摄像机D-1",
+                "predicate": "", "description": "负责管理",
+                "keywords": ["manages"], "schemaConforms": None,
+                "directionStatus": "UNVERIFIED",
+            },
+            {
+                "sourceEntityId": "摄像机D-1", "targetEntityId": "北门网关",
+                "predicate": "GATEWAY_SERVES", "schemaConforms": False,
+            },
+            {
+                "sourceEntityId": "not-in-graph", "targetEntityId": "东门监控区",
+                "predicate": "", "schemaConforms": None,
+            },
         ],
     }
-    result = to_simple_graph_json(data)
-    assert result["entities"][0]["properties"] == {"deviceId": "D-1"}
-    assert result["entities"][0]["confidence"] == 0.96
-    assert len(result["relations"]) == 1
+
+    simple = to_simple_graph_json(data)
+    assert set(simple) == {"entities", "relations"}
+    assert len(simple["entities"]) == 3
+    assert simple["entities"][0]["properties"] == {
+        "deviceId": "D-1", "batteryPercent": 88,
+    }
+    assert simple["entities"][0]["confidence"] == 0.96
+    assert len(simple["relations"]) == 3
+    assert {r["schemaConforms"] for r in data["relations"]} == {True, False, None}
+    assert simple["relations"][1]["predicate"] == ""
+    assert simple["relations"][1]["directionStatus"] == "UNVERIFIED"
+    assert "ontology" not in simple and "evidence" not in simple
+
+    detailed = to_detailed_graph_json(data)
+    assert set(detailed) == {"entities", "relations"}
+    assert len(detailed["relations"]) == 3
+    assert detailed["entities"][0]["filePaths"] == ["report.txt"]
+    assert detailed["entities"][0]["assertions"][0]["properties"] == {
+        "batteryPercent": 88,
+    }
+    assert "ontology" not in detailed and "evidence" not in detailed
+
+
+def test_empty_extraction_still_has_only_two_keys():
+    assert to_simple_graph_json({
+        "ontology": {"classes": [{"name": "Device"}]},
+        "entities": [],
+        "relations": [],
+        "evidence": [],
+    }) == {"entities": [], "relations": []}

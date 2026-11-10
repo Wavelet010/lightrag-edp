@@ -153,12 +153,12 @@
       "importSuccess": "本体抽取规范已启用",
       "importFailed": "本体导入失败",
       "statusFailed": "读取本体状态失败",
-      "exportButton": "下载图谱 JSON",
-      "exportTooltip": "导出含证据的图谱 JSON",
+      "exportButton": "下载提取结果 JSON",
+      "exportTooltip": "仅下载当前工作空间的实体、属性和关系（含未验证关系），不含本体定义",
       "exportSuccess": "图谱 JSON 已导出",
       "exportFailed": "图谱导出失败",
-      "exportSimpleButton": "下载简洁 JSON",
-      "exportSimpleTooltip": "导出包含实体类型、结构化属性、证据与关系的简洁 JSON"
+      "exportSimpleButton": "下载详细结果 JSON",
+      "exportSimpleTooltip": "仅导出实体和关系，附证据及来源信息，不含本体定义"
     },
     "documentManager": {
       "title": "文档管理",

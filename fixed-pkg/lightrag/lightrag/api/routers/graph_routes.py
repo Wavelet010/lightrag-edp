@@ -206,18 +206,24 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
         return {"active": False, "removed": removed}
 
     @router.get("/graph/export", dependencies=[Depends(combined_auth)])
-    async def export_graph_json(format: Literal["full", "simple"] = Query("full")):
-        """Download the evidence-rich graph or simplified schema-aligned entities."""
+    async def export_graph_json(format: Literal["full", "simple"] = Query("simple")):
+        """Download extracted entities and relations, never ontology definitions."""
 
         try:
+            from lightrag.edp.ontology_export import (
+                to_detailed_graph_json,
+                to_simple_graph_json,
+            )
+
             profile = load_ontology_profile(rag.working_dir, rag.workspace)
             payload = await export_runtime_graph(rag, profile)
-            if format == "simple":
-                from lightrag.edp.ontology_export import to_simple_graph_json
-
-                payload = to_simple_graph_json(payload)
+            payload = (
+                to_detailed_graph_json(payload)
+                if format == "full"
+                else to_simple_graph_json(payload)
+            )
             workspace = str(rag.workspace or "default")
-            filename = f"lightrag-graph-{workspace}-{format}.json"
+            filename = f"lightrag-extraction-{workspace}-{format}.json"
             return Response(
                 content=json.dumps(payload, ensure_ascii=False, indent=2),
                 media_type="application/json",
