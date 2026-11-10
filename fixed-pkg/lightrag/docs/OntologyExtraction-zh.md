@@ -114,8 +114,9 @@ cp ./prompts/ontology_extraction.yml ./data/prompts/ontology_extraction.yml
 
 ## 5. 下载 JSON
 
-- `GET /graph/export?format=full`：保留 publish 的完整图谱候选 JSON（`ontology`、`entities`、`relations`、`evidence`），实体新增便捷的顶层 `type / properties / evidence / confidence`；逐条 `assertions` 仍保留独立的属性冲突及证据。
-- `GET /graph/export?format=simple`：按用户要求的字段扁平化实体属性与证据，关系只输出本体结构匹配的有向候选。
+- `GET /graph/export` 或 `GET /graph/export?format=simple`（**默认，界面主下载按钮**）：只导出当前工作空间实际图谱中的 `entities` 和 `relations`，包含实体 `name/type/description/properties/evidence/confidence` 和关系 `source/target/predicate/description/properties/keywords/evidence/confidence/directionStatus`。**不包含** `ontology` 本体定义、`extractionGuidance`、`source` 元数据或 `evidence` 文本块列表。
+- `GET /graph/export?format=full`（界面“下载详细结果 JSON”）：顶层同样只有 `entities`、`relations`，额外在每条实体/关系内提供来源文档、chunk ID、实体断言、结构验证信息；同样不再附带本体定义。
+- **不根据当前本体类或 `schemaConforms` 隐式过滤图谱节点、关系**：默认抽取的无谓词边、尚未验证方向的边会保留。对于 `directionStatus=UNVERIFIED` 的关系，`source/target` 可能来自存储后端的聚合边排序，不能视作经过本体核实的方向；`predicate=""` 表示没有可靠的本体关系谓词。
 - `POST /ontology/import`：multipart/form-data 只要 `ontology` 字段。
 - `GET /ontology`：当前工作空间本体与统计。
 - `DELETE /ontology`：停用本体。
@@ -126,4 +127,4 @@ cp ./prompts/ontology_extraction.yml ./data/prompts/ontology_extraction.yml
 
 此版不是完整 OWL reasoner/SHACL 引擎。TTL 编译器支持项目已有的 Turtle 子集（`owl:Class`、`owl:DatatypeProperty`、`owl:ObjectProperty`、常见 `rdfs:domain/range` 和 `onto:propertyKey` 等），暂不保证支持所有 RDF Turtle 语法、OWL 推理或枚举完整约束。用户提供的 TTL 中 `onto:dataType "enum"` 只标明枚举型，若本体没有给出允许值列表，程序不能凭空判断哪一个枚举值合法。
 
-单条断言的结构化属性保存在抽取缓存及完整 JSON 的 `assertions[].properties` 中。图数据库中实体节点的聚合描述仍沿用 LightRAG 方式；**若需要做强事务属性存储或面向 onto 的精细增量融合，应使用完整导出中的逐断言和证据进行治理，不应直接把聚合后的顶层属性当作已人工审核的事实**。
+单条断言的结构化属性保存在抽取缓存及详细 JSON 的 `entities[].assertions[].properties` 中。图数据库中实体节点的聚合描述仍沿用 LightRAG 方式；**若需要做强事务属性存储或面向 onto 的精细增量融合，应使用完整导出中的逐断言和证据进行治理，不应直接把聚合后的顶层属性当作已人工审核的事实**。
