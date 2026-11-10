@@ -582,11 +582,9 @@ export const getOntologyProfile = async (): Promise<OntologyProfileStatus> => {
 
 export const importOntologyProfile = async (
   ontology: File,
-  shapes: File
 ): Promise<OntologyProfileStatus> => {
   const data = new FormData()
   data.append('ontology', ontology)
-  data.append('shapes', shapes)
   const response = await axiosInstance.post('/ontology/import', data, {
     headers: {
       'Content-Type': 'multipart/form-data'
@@ -595,8 +593,8 @@ export const importOntologyProfile = async (
   return response.data
 }
 
-export const exportGraphJson = async (): Promise<{ blob: Blob; filename: string }> => {
-  const response = await axiosInstance.get('/graph/export', { responseType: 'blob' })
+export const exportGraphJson = async (format: 'full' | 'simple' = 'full'): Promise<{ blob: Blob; filename: string }> => {
+  const response = await axiosInstance.get('/graph/export', { params: { format }, responseType: 'blob' })
   const disposition = String(response.headers['content-disposition'] || '')
   const filenameMatch = disposition.match(/filename="?([^";]+)"?/i)
   return {
