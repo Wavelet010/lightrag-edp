@@ -135,7 +135,7 @@ def filter_ontology_extraction(
         if ranges and types_by_name[target] not in ranges:
             continue
         evidence = str(record.get("evidence") or "")
-        if source_text is not None and evidence not in source_text:
+        if source_text is not None and (not evidence or evidence not in source_text):
             continue
         confidence = record.get("confidence")
         if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
