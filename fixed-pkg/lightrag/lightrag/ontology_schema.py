@@ -1,4 +1,4 @@
-"""Workspace-scoped OWL/SHACL extraction profiles.
+"""Workspace-scoped OWL/Turtle extraction profiles.
 
 The ontology files are configuration data, not documents to index.  This
 module parses the small, deliberately conservative Turtle subset used by the
@@ -346,11 +346,11 @@ def _constraint_from_shape(shape_property: dict[str, list[Any]]) -> dict[str, An
     return result
 
 
-def compile_ontology_profile(ontology_text: str, shapes_text: str) -> dict[str, Any]:
-    """Compile OWL classes/properties and SHACL constraints into JSON."""
+def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[str, Any]:
+    """Compile an OWL/Turtle ontology; legacy SHACL input is optional."""
 
     ontology_prefixes, ontology = parse_turtle_profile(ontology_text)
-    shape_prefixes, shapes = parse_turtle_profile(shapes_text)
+    shape_prefixes, shapes = parse_turtle_profile(shapes_text) if shapes_text.strip() else ({}, {})
     prefixes = {**ontology_prefixes, **shape_prefixes}
 
     constraints_by_class: dict[str, list[dict[str, Any]]] = {}
@@ -376,9 +376,10 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str) -> dict[str, 
         data_type_uri = next(
             (key for key in predicates if _local_name(key) == "dataType"), None
         )
+        custom = {_local_name(key): values for key, values in predicates.items()}
         data_properties.append(
             {
-                "name": _local_name(uri),
+                "name": str(_first(custom.get("propertyKey"), _local_name(uri))),
                 "uri": uri,
                 "label": str(_first(predicates.get(RDFS_LABEL), "")),
                 "domains": [
@@ -451,10 +452,6 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str) -> dict[str, 
 
     if not classes:
         raise TurtleProfileError("Ontology does not define any owl:Class resources")
-    if not relations:
-        raise TurtleProfileError(
-            "Ontology does not define any owl:ObjectProperty resources"
-        )
 
     classes.sort(key=lambda item: item["name"])
     relations.sort(key=lambda item: item["name"])
@@ -501,7 +498,7 @@ def build_extraction_guidance(profile: dict[str, Any]) -> str:
     """Render a compact, authoritative schema section for the LLM prompt."""
 
     lines = [
-        "Use only the following OWL/SHACL vocabulary. This is schema data, not source text.",
+        "Use only the following OWL/Turtle vocabulary. This is schema data, not source text.",
         "Entity classes (the JSON `type` must be the exact class name):",
     ]
     for item in profile.get("classes", []):
@@ -531,7 +528,7 @@ def build_extraction_guidance(profile: dict[str, Any]) -> str:
             "2. Each entity may include a `properties` JSON object containing only explicitly stated data-property values.",
             "3. Each relationship must include `predicate` with one exact object-predicate name; its source/target direction must follow the declared domain/range.",
             "4. Put the exact predicate name first in `keywords`, followed by optional human-readable keywords.",
-            "5. Respect SHACL enums, datatypes, cardinalities, and numeric ranges. Omit an unknown value rather than guessing it.",
+            "5. Respect declared datatype, enum values (when defined), domain/range and constraints. Omit an unknown value rather than guessing it.",
             "6. Each entity and relationship may include `evidence` as a short verbatim span from the input and `confidence` from 0 to 1.",
         ]
     )
@@ -542,38 +539,30 @@ def save_ontology_profile(
     working_dir: str | Path,
     workspace: str | None,
     ontology_text: str,
-    shapes_text: str,
+    shapes_text: str = "",
     *,
     ontology_filename: str = "ontology.ttl",
-    shapes_filename: str = "shapes.ttl",
 ) -> dict[str, Any]:
     """Compile and atomically persist one workspace ontology profile."""
 
-    for label, content in (("ontology", ontology_text), ("shapes", shapes_text)):
-        if len(content.encode("utf-8")) > MAX_ONTOLOGY_FILE_BYTES:
-            raise TurtleProfileError(
-                f"{label} file exceeds {MAX_ONTOLOGY_FILE_BYTES // (1024 * 1024)} MiB limit"
-            )
+    if len(ontology_text.encode("utf-8")) > MAX_ONTOLOGY_FILE_BYTES:
+        raise TurtleProfileError(
+            f"ontology file exceeds {MAX_ONTOLOGY_FILE_BYTES // (1024 * 1024)} MiB limit"
+        )
     profile = compile_ontology_profile(ontology_text, shapes_text)
-    digest = hashlib.sha256(
-        (ontology_text + "\0" + shapes_text).encode("utf-8")
-    ).hexdigest()
+    digest = hashlib.sha256(ontology_text.encode("utf-8")).hexdigest()
     profile.update(
         {
             "profileId": digest,
             "workspace": _workspace_name(workspace),
             "importedAt": datetime.now(timezone.utc).isoformat(),
-            "files": {
-                "ontology": Path(ontology_filename).name,
-                "shapes": Path(shapes_filename).name,
-            },
+            "files": {"ontology": Path(ontology_filename).name},
         }
     )
     directory = get_ontology_profile_dir(working_dir, workspace)
     directory.mkdir(parents=True, exist_ok=True)
     payloads = {
         "ontology.ttl": ontology_text,
-        "shapes.ttl": shapes_text,
         "profile.json": json.dumps(profile, ensure_ascii=False, indent=2),
     }
     for filename, content in payloads.items():
