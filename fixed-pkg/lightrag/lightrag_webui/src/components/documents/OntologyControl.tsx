@@ -156,16 +156,6 @@ const OntologyControl = () => {
 
       <Button
         variant="outline"
-        onClick={() => handleExport('simple')}
-        disabled={isExporting}
-        tooltip={t('documentPanel.ontology.exportTooltip')}
-        side="bottom"
-        size="sm"
-      >
-        <DownloadIcon /> {t('documentPanel.ontology.exportButton')}
-      </Button>
-      <Button
-        variant="outline"
         onClick={() => handleExport('ontology')}
         disabled={isExporting}
         size="sm"
@@ -174,7 +164,7 @@ const OntologyControl = () => {
       </Button>
       <Button
         variant="outline"
-        onClick={() => handleExport('full')}
+        onClick={() => handleExport('simple')}
         disabled={isExporting}
         tooltip={t('documentPanel.ontology.exportSimpleTooltip')}
         side="bottom"

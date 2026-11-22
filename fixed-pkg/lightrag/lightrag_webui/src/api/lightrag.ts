@@ -939,12 +939,12 @@ export const queryTextStream = async (
 };
 
 export const insertText = async (text: string): Promise<DocActionResponse> => {
-  const response = await axiosInstance.post('/documents/text', { text })
+  const response = await axiosInstance.post('/documents/text', { text, extraction_mode: 'ontology' })
   return response.data
 }
 
 export const insertTexts = async (texts: string[]): Promise<DocActionResponse> => {
-  const response = await axiosInstance.post('/documents/texts', { texts })
+  const response = await axiosInstance.post('/documents/texts', { texts, extraction_mode: 'ontology' })
   return response.data
 }
 
@@ -954,7 +954,7 @@ export const uploadDocument = async (
   chunking?: string,
   profile?: string,
   skipGraph?: boolean,
-  extractionMode: EntityExtractionMode = 'default'
+  extractionMode: EntityExtractionMode = 'ontology'
 ): Promise<DocActionResponse> => {
   const formData = new FormData()
   formData.append('file', file)
