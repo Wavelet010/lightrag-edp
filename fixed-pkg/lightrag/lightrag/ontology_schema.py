@@ -382,6 +382,7 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
                 "name": str(_first(custom.get("propertyKey"), _local_name(uri))),
                 "uri": uri,
                 "label": str(_first(predicates.get(RDFS_LABEL), "")),
+                "description": str(_first(predicates.get(RDFS_COMMENT), "")),
                 "domains": [
                     _local_name(item) for item in predicates.get(RDFS_DOMAIN, [])
                 ],
@@ -491,6 +492,10 @@ def _format_constraint(prop: dict[str, Any]) -> str:
         details.append(f">={prop['minInclusive']}")
     if prop.get("maxInclusive") is not None:
         details.append(f"<={prop['maxInclusive']}")
+    if prop.get("label"):
+        details.append(str(prop["label"]))
+    if prop.get("description"):
+        details.append(str(prop["description"]))
     return f"{prop.get('name') or prop.get('path')}({', '.join(details) or 'value'})"
 
 
@@ -542,6 +547,8 @@ def save_ontology_profile(
     shapes_text: str = "",
     *,
     ontology_filename: str = "ontology.ttl",
+    prompt_text: str = "",
+    prompt_filename: str = "",
 ) -> dict[str, Any]:
     """Compile and atomically persist one workspace ontology profile."""
 
@@ -550,7 +557,8 @@ def save_ontology_profile(
             f"ontology file exceeds {MAX_ONTOLOGY_FILE_BYTES // (1024 * 1024)} MiB limit"
         )
     profile = compile_ontology_profile(ontology_text, shapes_text)
-    digest = hashlib.sha256(ontology_text.encode("utf-8")).hexdigest()
+    material = ontology_text + ("\0" + prompt_text if prompt_text else "")
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
     profile.update(
         {
             "profileId": digest,
@@ -559,12 +567,19 @@ def save_ontology_profile(
             "files": {"ontology": Path(ontology_filename).name},
         }
     )
+    if prompt_text:
+        profile["files"]["prompt"] = Path(prompt_filename or "prompt.txt").name
+        profile["promptText"] = prompt_text
+        # Keep the exact TTL and guidance in the same committed snapshot.
+        profile["ontologyText"] = ontology_text
     directory = get_ontology_profile_dir(working_dir, workspace)
     directory.mkdir(parents=True, exist_ok=True)
     payloads = {
         "ontology.ttl": ontology_text,
         "profile.json": json.dumps(profile, ensure_ascii=False, indent=2),
     }
+    if prompt_text:
+        payloads = {"ontology.ttl": ontology_text, "prompt.txt": prompt_text, "profile.json": payloads["profile.json"]}
     for filename, content in payloads.items():
         target = directory / filename
         temporary = target.with_suffix(target.suffix + ".tmp")
@@ -591,7 +606,7 @@ def load_ontology_profile(
 def delete_ontology_profile(working_dir: str | Path, workspace: str | None) -> bool:
     directory = get_ontology_profile_dir(working_dir, workspace)
     removed = False
-    for filename in ("ontology.ttl", "shapes.ttl", "profile.json"):
+    for filename in ("ontology.ttl", "shapes.ttl", "prompt.txt", "profile.json"):
         path = directory / filename
         if path.is_file():
             path.unlink()
@@ -615,4 +630,5 @@ def ontology_profile_status(profile: dict[str, Any] | None) -> dict[str, Any]:
         "stats": profile.get("stats", {}),
         "classes": [item.get("name") for item in profile.get("classes", [])],
         "relations": [item.get("name") for item in profile.get("relations", [])],
+        "promptUploaded": bool(profile.get("promptText")),
     }

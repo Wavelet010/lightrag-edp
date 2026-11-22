@@ -23,6 +23,10 @@ def _property_value(value: Any, spec: dict[str, Any]) -> tuple[bool, Any]:
                 return False, None
         except (ValueError, TypeError, OverflowError):
             return False, None
+        if dtype == "nonnegativeinteger" and parsed < 0:
+            return False, None
+        if dtype == "positiveinteger" and parsed <= 0:
+            return False, None
         value = parsed
     elif dtype in {"float", "double", "decimal", "number"}:
         if isinstance(value, bool):
@@ -80,7 +84,8 @@ def filter_ontology_extraction(
     }
     entities: list[dict[str, Any]] = []
     types_by_name: dict[str, str] = {}
-    for record in payload.get("entities", []) or []:
+    records = payload.get("entities")
+    for record in records if isinstance(records, list) else []:
         if not isinstance(record, dict):
             continue
         name = str(record.get("name") or "").strip()
@@ -103,8 +108,8 @@ def filter_ontology_extraction(
             if valid:
                 clean[key] = converted
         evidence = str(record.get("evidence") or "")
-        if source_text is not None and evidence not in source_text:
-            evidence = ""
+        if source_text is not None and (not evidence.strip() or evidence not in source_text):
+            continue
         confidence = record.get("confidence")
         if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
             confidence = None
@@ -120,7 +125,8 @@ def filter_ontology_extraction(
         types_by_name[name] = schema["name"]
 
     edges: list[dict[str, Any]] = []
-    for record in payload.get("relationships", []) or []:
+    records = payload.get("relationships")
+    for record in records if isinstance(records, list) else []:
         if not isinstance(record, dict):
             continue
         source = str(record.get("source") or "").strip()
@@ -143,8 +149,21 @@ def filter_ontology_extraction(
         description = str(record.get("description") or evidence).strip()
         if not description:
             continue
+        # Object properties do not declare independent edge attributes in OWL.
+        # Only allow data properties explicitly scoped to this predicate resource.
+        specs = {p["name"]: p for p in profile.get("dataProperties", [])
+                 if predicate["name"] in (p.get("domains") or [])}
+        clean_properties = {}
+        raw_properties = record.get("properties")
+        if isinstance(raw_properties, dict):
+            for key, value in raw_properties.items():
+                if key in specs:
+                    valid, converted = _property_value(value, specs[key])
+                    if valid:
+                        clean_properties[key] = converted
         edges.append({
             **record,
+            "properties": clean_properties,
             "source": source,
             "target": target,
             "predicate": predicate["name"],

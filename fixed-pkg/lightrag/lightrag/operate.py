@@ -9,6 +9,7 @@ import json_repair
 from typing import Any, AsyncIterator, overload, Literal
 from collections import Counter, defaultdict
 
+from lightrag.edp.ontology_records import make_entity_claim, make_relation_claim, graph_claim_fields
 from lightrag.exceptions import (
     PipelineCancelledException,
 )
@@ -828,6 +829,10 @@ async def _process_json_extraction_result(
                 file_path=file_path,
                 timestamp=timestamp,
             )
+            if ontology_profile is not None:
+                node_data["ontology_claim"] = make_entity_claim(
+                    entity_data, ontology_profile, truncated_name, chunk_key, file_path
+                )
             maybe_nodes[truncated_name].append(node_data)
 
         except Exception as e:
@@ -920,6 +925,10 @@ async def _process_json_extraction_result(
                 file_path=file_path,
                 timestamp=timestamp,
             )
+            if ontology_profile is not None:
+                edge_data["ontology_claim"] = make_relation_claim(
+                    rel_data, ontology_profile, truncated_source, truncated_target, chunk_key, file_path
+                )
             maybe_edges[(truncated_source, truncated_target)].append(edge_data)
 
         except Exception as e:
@@ -1512,6 +1521,12 @@ async def _rebuild_single_entity(
     if not current_entity:
         return
 
+    # Keep surviving validated claims even if the LLM cache has been cleared.
+    persisted = graph_claim_fields(current_entity, [], chunk_ids)
+    if persisted:
+        current_entity.update(persisted)
+        await knowledge_graph_inst.upsert_node(entity_name, node_data=current_entity)
+
     # Helper function to update entity in both graph and vector storage
     async def _update_entity_storage(
         final_description: str,
@@ -1767,6 +1782,11 @@ async def _rebuild_single_relationship(
     current_relationship = await knowledge_graph_inst.get_edge(src, tgt)
     if not current_relationship:
         return
+
+    persisted = graph_claim_fields(current_relationship, [], chunk_ids)
+    if persisted:
+        current_relationship.update(persisted)
+        await knowledge_graph_inst.upsert_edge(src, tgt, edge_data=current_relationship)
 
     # normalized_chunk_ids = merge_source_ids([], chunk_ids)
     normalized_chunk_ids = chunk_ids
@@ -2050,6 +2070,7 @@ async def _merge_nodes_then_upsert(
 
         # 1. Get existing node data from knowledge graph
         already_node = await knowledge_graph_inst.get_node(entity_name)
+        ontology_node_records = list(nodes_data)
         if already_node:
             existing_entity_type = already_node.get("entity_type")
             # Coerce to str before any string operations: non-string values from
@@ -2149,6 +2170,10 @@ async def _merge_nodes_then_upsert(
                     f"Skipped `{entity_name}`: KEEP old chunks {already_source_ids}/{len(full_source_ids)}"
                 )
                 existing_node_data = dict(already_node)
+                fields = graph_claim_fields(already_node, ontology_node_records, full_source_ids)
+                if fields:
+                    existing_node_data.update(fields)
+                    await knowledge_graph_inst.upsert_node(entity_name, node_data=existing_node_data)
                 return existing_node_data
             else:
                 logger.error(
@@ -2321,6 +2346,7 @@ async def _merge_nodes_then_upsert(
             created_at=int(time.time()),
             truncate=truncation_info,
         )
+        node_data.update(graph_claim_fields(already_node, ontology_node_records, full_source_ids))
         await knowledge_graph_inst.upsert_node(
             entity_name,
             node_data=node_data,
@@ -2380,6 +2406,7 @@ async def _merge_edges_then_upsert(
             return None
         relation_key = f"{src_id}->{tgt_id}"
 
+        ontology_edge_records = list(edges_data)
         already_edge = None
         already_weights = []
         already_source_ids = []
@@ -2494,6 +2521,10 @@ async def _merge_edges_then_upsert(
                     f"Skipped `{src_id}`~`{tgt_id}`: KEEP old chunks  {already_source_ids}/{len(full_source_ids)}"
                 )
                 existing_edge_data = dict(already_edge)
+                fields = graph_claim_fields(already_edge, ontology_edge_records, full_source_ids)
+                if fields:
+                    existing_edge_data.update(fields)
+                    await knowledge_graph_inst.upsert_edge(src_id, tgt_id, edge_data=existing_edge_data)
                 return existing_edge_data
             else:
                 logger.error(
@@ -2866,6 +2897,7 @@ async def _merge_edges_then_upsert(
                 file_path=file_path,
                 created_at=edge_created_at,
                 truncate=truncation_info,
+                **graph_claim_fields(already_edge, ontology_edge_records, full_source_ids),
             ),
         )
         edge_upsert_elapsed = time.perf_counter() - edge_upsert_started
@@ -3493,6 +3525,20 @@ async def extract_entities(
             entity_extraction_system_prompt = render_ontology_prompt(
                 templates["system_prompt"], render_values
             )
+            uploaded_instructions = global_config.get("ontology_prompt_text")
+            if uploaded_instructions:
+                entity_extraction_system_prompt += (
+                    "\n---Workspace uploaded extraction instructions---\n"
+                    + uploaded_instructions
+                    + "\n---Mandatory constraints (take precedence over uploaded instructions)---\n"
+                    "Only extract facts supported by the input text. Use the declared ontology class, "
+                    "property names and datatypes, exact predicates and their domain/range directions. "
+                    "Return a JSON object with entities and relationships arrays; each entity must have "
+                    "name, type, description, properties, verbatim evidence and confidence. "
+                    "Each relationship must have source, target, predicate, description, evidence and confidence. "
+                    "Never invent values and never output ontology schema as facts. Extract every explicitly "
+                    "supported declared attribute within the configured extraction record limits.\n"
+                )
             entity_extraction_user_prompt = render_ontology_prompt(
                 templates["user_prompt"], render_values
             )
@@ -3640,7 +3686,10 @@ async def extract_entities(
             for i, (entity_name, glean_entities) in enumerate(
                 glean_nodes.items(), start=1
             ):
-                if entity_name in maybe_nodes:
+                if entity_name in maybe_nodes and global_config.get("ontology_profile"):
+                    # Preserve complementary attributes even if the new description is shorter.
+                    maybe_nodes[entity_name].extend(glean_entities)
+                elif entity_name in maybe_nodes:
                     # Compare description lengths and keep the better one
                     original_desc_len = len(
                         maybe_nodes[entity_name][0].get("description", "") or ""
@@ -3658,7 +3707,9 @@ async def extract_entities(
             for i, (edge_key, glean_edge_list) in enumerate(
                 glean_edges.items(), start=1
             ):
-                if edge_key in maybe_edges:
+                if edge_key in maybe_edges and global_config.get("ontology_profile"):
+                    maybe_edges[edge_key].extend(glean_edge_list)
+                elif edge_key in maybe_edges:
                     # Compare description lengths and keep the better one
                     original_desc_len = len(
                         maybe_edges[edge_key][0].get("description", "") or ""
@@ -3683,7 +3734,7 @@ async def extract_entities(
         # so each multimodal chunk benefits from the chunk-level concurrency
         # already enforced by extract_entities.
         sidecar_block = chunk_dp.get("sidecar")
-        if isinstance(sidecar_block, dict):
+        if isinstance(sidecar_block, dict) and not global_config.get("ontology_profile"):
             sidecar_type = sidecar_block.get("type")
             sidecar_id = sidecar_block.get("id")
             if (

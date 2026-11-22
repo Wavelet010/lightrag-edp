@@ -1004,9 +1004,10 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
         )
         global_config["ontology_profile"] = ontology_profile
         global_config["ontology_prompt_templates"] = load_ontology_prompt_templates()
-        global_config["ontology_turtle"] = load_ontology_turtle(
+        global_config["ontology_turtle"] = ontology_profile.get("ontologyText") or load_ontology_turtle(
             self.working_dir, self.workspace
         )
+        global_config["ontology_prompt_text"] = ontology_profile.get("promptText", "")
         global_config["ontology_profile_id"] = ontology_profile.get("profileId")
         return global_config
 

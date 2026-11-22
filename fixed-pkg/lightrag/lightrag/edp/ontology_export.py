@@ -445,6 +445,27 @@ async def export_runtime_graph(
     entity_assertions: dict[str, list[dict]] = {}
     relation_assertions: list[dict] = []
     covered_relation_chunks: set[tuple[frozenset[str], str]] = set()
+    from lightrag.edp.ontology_records import read_claims
+
+    # Prefer the validated graph assertions. The cache remains a backward
+    # compatibility path for graphs created before attribute persistence.
+    stored_entity_chunks = set()
+    for name, node in nodes_by_id.items():
+        claims = [c for c in read_claims(node) if c.get("sourceAssertionId")]
+        if claims:
+            entity_assertions[name] = claims
+            for claim in claims:
+                stored_entity_chunks.update((name, c) for c in claim.get("sourceChunkIds", []))
+    stored_relation_chunks = set()
+    for source, target, attrs in normalized_edges:
+        pair = frozenset((source, target))
+        for claim in read_claims(attrs):
+            if not claim.get("sourceRelationId"):
+                continue
+            relation_assertions.append(claim)
+            for chunk in claim.get("sourceChunkIds", []):
+                covered_relation_chunks.add((pair, chunk))
+                stored_relation_chunks.add((pair, chunk))
 
     for chunk_id in ordered_chunk_ids:
         chunk = chunks_by_id.get(chunk_id, {})
@@ -474,6 +495,8 @@ async def export_runtime_graph(
                 if not isinstance(item, dict):
                     continue
                 name = str(item.get("name") or item.get("entity_name") or "").strip()
+                if (name, chunk_id) in stored_entity_chunks:
+                    continue
                 if name not in nodes_by_id or chunk_id not in node_chunks.get(name, []):
                     continue
                 entity_type = str(item.get("type") or item.get("entity_type") or "")
@@ -513,6 +536,8 @@ async def export_runtime_graph(
                     item.get("target") or item.get("target_entity") or ""
                 ).strip()
                 pair = frozenset((source, target))
+                if (pair, chunk_id) in stored_relation_chunks:
+                    continue
                 if (
                     not source
                     or not target

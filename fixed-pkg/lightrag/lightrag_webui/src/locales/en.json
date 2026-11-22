@@ -141,6 +141,8 @@
       }
     },
     "ontology": {
+      "promptFile": "Extraction prompt file",
+      "exportInstances": "Download ontology instances",
       "button": "Ontology",
       "title": "Ontology extraction profile",
       "description": "Upload a single OWL/Turtle ontology (ontology.ttl); SHACL is not required. Choose default or ontology extraction per document and download full or simple graph JSON.",
@@ -372,6 +374,7 @@
       "lockStatus": "Lock Status"
     },
     "propertiesView": {
+      "ontologyAttributes": "Extracted ontology attributes",
       "editProperty": "Edit {{property}}",
       "editLockedByPipeline": "Pipeline is busy; editing disabled",
       "editPropertyDescription": "Edit the property value in the text area below.",

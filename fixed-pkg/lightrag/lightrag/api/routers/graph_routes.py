@@ -172,17 +172,29 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
     @router.post("/ontology/import", dependencies=[Depends(combined_auth)])
     async def import_ontology_profile(
         ontology: UploadFile = File(...),
+        prompt: UploadFile = File(...),
     ):
         """Import one OWL/Turtle ontology for schema-guided extraction."""
 
         await check_pipeline_busy_or_raise(rag)
         ontology_text = await _read_turtle_upload(ontology, "Ontology")
+        from lightrag.edp.ontology_upload import MAX_PROMPT_FILE_BYTES, decode_prompt_upload
+
+        content = await prompt.read(MAX_PROMPT_FILE_BYTES + 1)
+        if len(content) > MAX_PROMPT_FILE_BYTES:
+            raise HTTPException(status_code=413, detail="Prompt file exceeds 2 MiB")
+        try:
+            prompt_text = decode_prompt_upload(prompt.filename or "", content)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         try:
             profile = save_ontology_profile(
                 rag.working_dir,
                 rag.workspace,
                 ontology_text,
                 ontology_filename=ontology.filename or "ontology.ttl",
+                prompt_text=prompt_text,
+                prompt_filename=prompt.filename or "prompt.txt",
             )
             # ObservableAddonParams marks the derived prompt cache dirty.  The
             # next document extraction reloads the just-committed profile.
@@ -206,7 +218,7 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
         return {"active": False, "removed": removed}
 
     @router.get("/graph/export", dependencies=[Depends(combined_auth)])
-    async def export_graph_json(format: Literal["full", "simple"] = Query("simple")):
+    async def export_graph_json(format: Literal["full", "simple", "ontology"] = Query("simple")):
         """Download extracted entities and relations, never ontology definitions."""
 
         try:
@@ -215,13 +227,18 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 to_simple_graph_json,
             )
 
-            profile = load_ontology_profile(rag.working_dir, rag.workspace)
-            payload = await export_runtime_graph(rag, profile)
-            payload = (
-                to_detailed_graph_json(payload)
-                if format == "full"
-                else to_simple_graph_json(payload)
-            )
+            if format == "ontology":
+                from lightrag.edp.ontology_records import export_ontology_instances
+
+                payload = await export_ontology_instances(rag)
+            else:
+                profile = load_ontology_profile(rag.working_dir, rag.workspace)
+                payload = await export_runtime_graph(rag, profile)
+                payload = (
+                    to_detailed_graph_json(payload)
+                    if format == "full"
+                    else to_simple_graph_json(payload)
+                )
             workspace = str(rag.workspace or "default")
             filename = f"lightrag-extraction-{workspace}-{format}.json"
             return Response(
