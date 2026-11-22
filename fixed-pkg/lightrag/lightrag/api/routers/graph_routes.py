@@ -335,11 +335,26 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error searching labels: {str(e)}"
             )
 
+    @router.get("/graph/ontology/facets", dependencies=[Depends(combined_auth)])
+    async def get_ontology_graph_facets():
+        """Global type, predicate and file filters; includes empty ontology types."""
+        try:
+            return await asyncio.to_thread(
+                OntologyStore(rag.working_dir, rag.workspace).facets
+            )
+        except Exception as exc:
+            logger.exception("Failed to load ontology graph facets")
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
     @router.get("/graphs", dependencies=[Depends(combined_auth)])
     async def get_knowledge_graph(
         label: str = Query(..., description="Label to get knowledge graph for"),
         max_depth: int = Query(3, description="Maximum depth of graph", ge=1),
         max_nodes: int = Query(1000, description="Maximum nodes to return", ge=1),
+        page: int = Query(1, ge=1, description="Page number, 1-based"),
+        types: list[str] = Query(default=[]),
+        predicates: list[str] = Query(default=[]),
+        sources: list[str] = Query(default=[]),
     ):
         """
         Retrieve a connected subgraph of nodes where the label includes the specified label.
@@ -361,7 +376,11 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 f"get_knowledge_graph called with label: '{label}' (length: {len(label)}, repr: {repr(label)})"
             )
 
-            return await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).graph, label, max_depth, min(max_nodes, 200))
+            return await asyncio.to_thread(
+                OntologyStore(rag.working_dir, rag.workspace).graph,
+                label, max_depth, min(max_nodes, 200),
+                types, predicates, sources, page,
+            )
         except Exception as e:
             logger.error(f"Error getting knowledge graph for label '{label}': {str(e)}")
             logger.error(traceback.format_exc())

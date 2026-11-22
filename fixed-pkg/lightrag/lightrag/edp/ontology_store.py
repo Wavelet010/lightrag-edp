@@ -130,19 +130,66 @@ class OntologyStore:
             "snapshotId": stable("snapshot-", data, revision_time), "exportedAt": revision_time,
         }, "ontology": None, **data}
 
-    def graph(self, label="*", depth=3, limit=100):
+    def facets(self):
+        """Global vocabulary and source-file facets (never limited to first page)."""
+        from lightrag.ontology_schema import load_ontology_profile
+        profile = load_ontology_profile(self.path.parent.parent.parent, self.workspace) or {}
         data = self.snapshot()
-        nodes = {n["sourceEntityId"]: n for n in data["entities"]}
+        types, predicates, files = defaultdict(int), defaultdict(int), defaultdict(int)
+        for item in data["entities"]:
+            types[item["type"]] += 1
+            for source in item.get("filePaths", []):
+                files[source] += 1
+        for item in data["relations"]:
+            predicates[item["predicate"]] += 1
+        return {
+            "types": [{"name": name, "count": types[name]} for name in
+                      sorted(set(types) | {x["name"] for x in profile.get("classes", [])})],
+            "predicates": [{"name": name, "count": predicates[name]} for name in
+                           sorted(set(predicates) | {x["name"] for x in profile.get("relations", [])})],
+            "files": [{"name": name, "count": count} for name, count in sorted(files.items())],
+            "totals": {"entities": len(data["entities"]), "relations": len(data["relations"]), "files": len(files)},
+        }
+
+    def graph(
+        self, label="*", depth=3, limit=100, types=None, predicates=None,
+        sources=None, page=1,
+    ):
+        """Globally filter BEFORE paging, preserving directed parallel edges.
+
+        Search uses the actual instance ID/name/aliases/attributes, not merely
+        the first batch of visible nodes. Only edges whose endpoints and
+        predicate match the filters are returned.
+        """
+        if limit < 1 or page < 1:
+            raise ValueError("limit and page must be positive")
+        type_set, predicate_set, source_set = set(types or []), set(predicates or []), set(sources or [])
+        data = self.snapshot()
+        nodes = {
+            n["sourceEntityId"]: n for n in data["entities"]
+            if (not type_set or n["type"] in type_set)
+            and (not source_set or source_set.intersection(n.get("filePaths", [])))
+        }
+        relations = [
+            r for r in data["relations"]
+            if r["sourceEntityId"] in nodes and r["targetEntityId"] in nodes
+            and (not predicate_set or r["predicate"] in predicate_set)
+            and (not source_set or source_set.intersection(r.get("filePaths", [])))
+        ]
         adjacency = defaultdict(set)
-        for r in data["relations"]:
+        for r in relations:
             a, b = r["sourceEntityId"], r["targetEntityId"]
             adjacency[a].add(b)
             adjacency[b].add(a)
         if label == "*":
             ordered = sorted(nodes, key=lambda k: (-len(adjacency[k]), k))
         else:
-            roots = [label] if label in nodes else [k for k,n in nodes.items() if label.casefold() in (n["name"] + " " + canonical(n.get("aliases", [])) + " " + canonical(n["properties"])).casefold()]
-            ordered, seen, frontier = [], set(), roots
+            q = label.casefold()
+            roots = [label] if label in nodes else [
+                k for k, n in nodes.items()
+                if q in (n["name"] + " " + canonical(n.get("aliases", [])) + " " + canonical(n.get("properties", {}))).casefold()
+            ]
+            seen, ordered, frontier = set(), [], sorted(roots)
             for _ in range(depth + 1):
                 next_frontier = []
                 for key in frontier:
@@ -152,13 +199,23 @@ class OntologyStore:
                     ordered.append(key)
                     next_frontier.extend(sorted(adjacency[key] - seen))
                 frontier = next_frontier
-                if not frontier or len(ordered) >= limit:
+                if not frontier:
                     break
-        selected = set(ordered[:limit])
-        return {"nodes": [{
-            "id": key, "labels": [nodes[key]["name"]], "properties": nodes[key],
-        } for key in ordered[:limit]], "edges": [{
-            "id": r["sourceRelationId"], "source": r["sourceEntityId"], "target": r["targetEntityId"],
-            "type": r["predicate"], "properties": r,
-        } for r in data["relations"] if r["sourceEntityId"] in selected and r["targetEntityId"] in selected],
-            "is_truncated": len(ordered) > limit}
+        offset = (page - 1) * limit
+        visible = ordered[offset:offset + limit]
+        selected = set(visible)
+        edges = [
+            {"id": r["sourceRelationId"], "source": r["sourceEntityId"], "target": r["targetEntityId"],
+             "type": r["predicate"], "properties": r}
+            for r in relations if r["sourceEntityId"] in selected and r["targetEntityId"] in selected
+        ]
+        return {
+            "nodes": [{"id": key, "labels": [nodes[key]["name"]], "properties": nodes[key]} for key in visible],
+            "edges": edges,
+            "total_nodes": len(ordered),
+            "total_relations": len(relations),
+            "page": page,
+            "page_size": limit,
+            "total_pages": (len(ordered) + limit - 1) // limit,
+            "is_truncated": offset + limit < len(ordered),
+        }
