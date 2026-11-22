@@ -83,7 +83,7 @@ def filter_ontology_extraction(
         if isinstance(r, dict) and r.get("name")
     }
     entities: list[dict[str, Any]] = []
-    types_by_name: dict[str, str] = {}
+    types_by_name: dict[str, set[str]] = {}
     records = payload.get("entities")
     for record in records if isinstance(records, list) else []:
         if not isinstance(record, dict):
@@ -122,7 +122,7 @@ def filter_ontology_extraction(
             "confidence": confidence,
         }
         entities.append(normalized)
-        types_by_name[name] = schema["name"]
+        types_by_name.setdefault(name, set()).add(schema["name"])
 
     edges: list[dict[str, Any]] = []
     records = payload.get("relationships")
@@ -136,9 +136,9 @@ def filter_ontology_extraction(
             continue
         domains = set(predicate.get("domains") or [])
         ranges = set(predicate.get("ranges") or [])
-        if domains and types_by_name[source] not in domains:
-            continue
-        if ranges and types_by_name[target] not in ranges:
+        source_types = types_by_name[source] & domains if domains else types_by_name[source]
+        target_types = types_by_name[target] & ranges if ranges else types_by_name[target]
+        if len(source_types) != 1 or len(target_types) != 1:
             continue
         evidence = str(record.get("evidence") or "")
         if source_text is not None and (not evidence or evidence not in source_text):
@@ -167,6 +167,8 @@ def filter_ontology_extraction(
             "source": source,
             "target": target,
             "predicate": predicate["name"],
+            "sourceType": next(iter(source_types)),
+            "targetType": next(iter(target_types)),
             "keywords": predicate["name"],
             "description": description,
             "evidence": evidence,

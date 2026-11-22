@@ -27,6 +27,8 @@ def _id(prefix: str, value: Any) -> str:
 def _common(record, profile, chunk_id, file_path):
     return {
         "profileId": profile.get("profileId"),
+        "ontologyProfileId": profile.get("profileId"),
+        "extractionMode": "ontology",
         "description": str(record.get("description") or ""),
         "properties": record.get("properties") or {},
         "evidenceQuote": str(record.get("evidence") or ""),
@@ -57,6 +59,8 @@ def make_relation_claim(record, profile, source, target, chunk_id, file_path):
         **_common(record, profile, chunk_id, file_path),
         "sourceEntityId": source,
         "targetEntityId": target,
+        "sourceType": record.get("sourceType"),
+        "targetType": record.get("targetType"),
         "predicate": record["predicate"],
         "predicateUri": schema.get("uri"),
         "keywords": [record["predicate"]],
@@ -142,6 +146,9 @@ async def export_ontology_instances(rag):
                 "sourceChunkIds": sorted({c for a in claims for c in a.get("sourceChunkIds", [])}),
                 "filePaths": sorted({p for a in claims for p in a.get("filePaths", [])}),
                 "assertions": ranked,
+                "extractionModes": ["ontology"],
+                "ontologyProfileIds": sorted({a["profileId"] for a in ranked if a.get("profileId")}),
+                "rawAttributes": {},
             })
     seen = set()
     for edge in edges:
@@ -151,23 +158,56 @@ async def export_ontology_instances(rag):
             key = claim.get("sourceRelationId")
             source = ids_by_name.get(claim.get("sourceEntityId"), {})
             target = ids_by_name.get(claim.get("targetEntityId"), {})
-            # Old undirected aggregate edges can span homonyms; do not guess
-            # the original typed endpoints if they are ambiguous.
-            if not key or key in seen or len(source) != 1 or len(target) != 1:
+            source_id = source.get(claim.get("sourceType"))
+            target_id = target.get(claim.get("targetType"))
+            # Legacy persisted claims may lack types. Never guess if ambiguous.
+            if source_id is None and len(source) == 1 and not claim.get("sourceType"):
+                source_id = next(iter(source.values()))
+            if target_id is None and len(target) == 1 and not claim.get("targetType"):
+                target_id = next(iter(target.values()))
+            if not key or key in seen or not source_id or not target_id:
                 continue
             seen.add(key)
             relations.append({**claim,
-                              "sourceEntityId": next(iter(source.values())),
-                              "targetEntityId": next(iter(target.values())),
-                              "source": next(iter(source.values())),
-                              "target": next(iter(target.values()))})
+                              "sourceEntityId": source_id,
+                              "targetEntityId": target_id,
+                              "source": source_id,
+                              "target": target_id,
+                              "rawAttributes": {}})
     entities.sort(key=lambda item: item["sourceEntityId"])
     relations.sort(key=lambda item: item["sourceRelationId"])
+    # The ontology-platform importer validates all referenced chunk IDs.
+    # Export only the evidence actually referenced by validated claims, not
+    # the entire document store or the input ontology/prompt.
+    chunk_ids = sorted({c for record in [*entities, *relations]
+                        for c in record.get("sourceChunkIds", [])})
+    evidence = []
+    if chunk_ids:
+        # Batch calls avoid large read requests against storage backends.
+        for offset in range(0, len(chunk_ids), 200):
+            ids = chunk_ids[offset:offset + 200]
+            chunks = await rag.text_chunks.get_by_ids(ids)
+            for chunk_id, chunk in zip(ids, chunks):
+                if not isinstance(chunk, dict):
+                    raise ValueError(f"Missing referenced source chunk: {chunk_id}; repair or reprocess affected document")
+                evidence.append({
+                    "chunkId": chunk_id,
+                    "content": str(chunk.get("content") or ""),
+                    "embeddingText": "",
+                    "filePath": str(chunk.get("file_path") or ""),
+                    "fullDocId": chunk.get("full_doc_id"),
+                    "chunkOrderIndex": chunk.get("chunk_order_index"),
+                    "rawAttributes": {},
+                })
+        if len(evidence) != len(chunk_ids):
+            raise ValueError("Text chunk storage returned an incomplete evidence batch")
     return {
         "schemaVersion": "2.0",
         "source": {"system": "lightrag-edp", "workspace": str(rag.workspace or "default"),
                    "format": "LIGHTRAG_ONTOLOGY_CANDIDATES_JSON",
-                   "snapshotId": hashlib.sha256(_json([entities, relations]).encode("utf-8")).hexdigest(),
+                   "snapshotId": hashlib.sha256(_json([entities, relations, evidence]).encode("utf-8")).hexdigest(),
                    "exportedAt": datetime.now(timezone.utc).isoformat()},
-        "entities": entities, "relations": relations,
+        # Required nullable field in the v2 candidate import contract.
+        "ontology": None,
+        "entities": entities, "relations": relations, "evidence": evidence,
     }

@@ -3545,6 +3545,12 @@ async def extract_entities(
             entity_continue_extraction_user_prompt = render_ontology_prompt(
                 templates["continue_prompt"], render_values
             )
+            entity_continue_extraction_user_prompt += (
+                "\nInclude an entity record for both endpoints of every additional relationship, "
+                "even if that endpoint appeared in the previous response. Include new attributes "
+                "of previously extracted entities, preserving their exact ontology class. "
+                "Do not invent missing values.\n"
+            )
         elif use_json_extraction:
             # Default JSON mode is unchanged (existing LightRAG behavior).
             entity_extraction_system_prompt = PROMPTS[

@@ -77,11 +77,30 @@ def test_validated_claims_persist_and_export_without_llm_cache(tmp_path):
     async def all_edges():
         return stored_edges
 
+    async def get_by_ids(ids):
+        return [{"content": text, "file_path": "report.txt"} for _ in ids]
+
     rag = SimpleNamespace(workspace="demo", chunk_entity_relation_graph=SimpleNamespace(
-        get_all_nodes=all_nodes, get_all_edges=all_edges))
+        get_all_nodes=all_nodes, get_all_edges=all_edges),
+        text_chunks=SimpleNamespace(get_by_ids=get_by_ids))
     result = asyncio.run(export_ontology_instances(rag))
-    assert "ontology" not in result
+    assert result["ontology"] is None
+    assert result["evidence"] == [{"chunkId": "chunk-1", "content": text,
+        "embeddingText": "", "filePath": "report.txt", "fullDocId": None,
+        "chunkOrderIndex": None, "rawAttributes": {}}]
     assert len(result["entities"]) == 2 and len(result["relations"]) == 1
     assert result["relations"][0]["predicate"] == "locatedIn"
     assert result["relations"][0]["directionStatus"] == "SCHEMA_ALIGNED"
     assert next(a for a in result["entities"] if a["type"] == "Device")["properties"] == {"battery": 88}
+
+    # NetworkX GraphML stores only scalar attributes. Verify the same JSON
+    # assertions survive its actual on-disk serialization format.
+    import networkx as nx
+    graph = nx.Graph()
+    graph.add_node("device", ontology_claims=device["ontology_claims"],
+                   ontology_properties=device["ontology_properties"])
+    target = tmp_path / "graph.graphml"
+    nx.write_graphml(graph, target)
+    reloaded = nx.read_graphml(target)
+    assert read_claims(reloaded.nodes["device"]) == read_claims(device)
+    assert json.loads(reloaded.nodes["device"]["ontology_properties"]) == {"battery": 88}

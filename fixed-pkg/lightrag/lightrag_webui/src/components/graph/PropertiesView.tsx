@@ -283,6 +283,7 @@ const OntologyProperties = ({ properties }: { properties: Record<string, any> })
             <summary className="cursor-pointer break-words">
               {claim.ontologyClass || claim.predicate} — {claim.confidence ?? '—'}
             </summary>
+            {claim.predicate && <p className="break-words">{claim.sourceEntityId} → {claim.targetEntityId}</p>}
             {Object.entries(claim.properties || {}).map(([name, value]) =>
               <PropertyRow key={name} name={name} value={value} />
             )}
