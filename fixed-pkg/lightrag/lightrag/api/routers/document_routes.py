@@ -1933,6 +1933,8 @@ def _resolve_text_chunking(
             rag.addon_params, process_options=process_options
         )
 
+    if chunking.strategy == "semantic_vector":
+        raise ValueError("Vector-semantic chunking is unavailable in ontology-only mode; choose fixed_token or recursive_character")
     process_options = _STRATEGY_TO_PROCESS_OPTION[chunking.strategy]
     chunk_options = resolve_chunk_options(
         rag.addon_params, process_options=process_options
@@ -4268,7 +4270,6 @@ def create_document_routes(
     class DeleteChunksRequest(BaseModel):
         chunk_ids: list[str]
 
-    @router.delete("/chunks/{chunk_id}")
     async def delete_chunk(chunk_id: str):
         """Delete a single chunk and clean up all associated data."""
         result = await rag.delete_chunks([chunk_id])
@@ -4276,7 +4277,6 @@ def create_document_routes(
             raise HTTPException(status_code=400, detail=result["error"])
         return {"status": "success", "data": result}
 
-    @router.delete("/chunks")
     async def delete_chunks_batch(request: DeleteChunksRequest):
         """Delete multiple chunks and clean up all associated data."""
         result = await rag.delete_chunks(request.chunk_ids)

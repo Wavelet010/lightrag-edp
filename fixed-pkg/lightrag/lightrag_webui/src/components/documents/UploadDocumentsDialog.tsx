@@ -335,15 +335,13 @@ export default function UploadDocumentsDialog({
             >
               <option value="fixed_token">{t('documentPanel.uploadDocuments.strategy.fixed_token')}</option>
               <option value="recursive_character">{t('documentPanel.uploadDocuments.strategy.recursive_character')}</option>
-              <option value="semantic_vector">{t('documentPanel.uploadDocuments.strategy.semantic_vector')}</option>
-              <option value="paragraph_semantic">{t('documentPanel.uploadDocuments.strategy.paragraph_semantic')}</option>
               <option value="structure_aware">{t('documentPanel.uploadDocuments.strategy.structure_aware')}</option>
             </select>
           </div>
 
           <div className={cn(
             'flex items-center gap-2',
-            (chunkingStrategy === 'recursive_character' || chunkingStrategy === 'semantic_vector') ? '' : 'hidden'
+            (chunkingStrategy === 'recursive_character') ? '' : 'hidden'
           )}>
             <label className="text-sm font-medium whitespace-nowrap">
               {t('documentPanel.uploadDocuments.chunkingParams')}

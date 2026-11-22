@@ -285,34 +285,45 @@ def _parse_predicate_list(text: str, prefixes: dict[str, str]) -> dict[str, list
 def parse_turtle_profile(
     text: str,
 ) -> tuple[dict[str, str], dict[str, dict[str, list[Any]]]]:
-    """Parse the ontology-profile Turtle subset into subject predicate maps."""
-
+    """Parse real RDF Turtle syntax with RDFLib; no remote imports/reasoning."""
     if not isinstance(text, str) or not text.strip():
         raise TurtleProfileError("Turtle file is empty")
-    cleaned = _strip_comments(text.replace("\ufeff", ""))
-    prefixes: dict[str, str] = {}
-
-    prefix_pattern = re.compile(
-        r"@prefix\s+([A-Za-z][\w-]*|):\s*<([^>]+)>\s*\.", re.IGNORECASE
-    )
-    for match in prefix_pattern.finditer(cleaned):
-        name = match.group(1)
-        prefixes["" if name == ":" else name] = match.group(2)
-    cleaned = prefix_pattern.sub("", cleaned)
-
-    subjects: dict[str, dict[str, list[Any]]] = {}
-    for statement in _split_top_level(cleaned, "."):
-        if not statement:
-            continue
-        terms, predicate_text = _split_first_terms(statement, 1)
-        subject = _expand_term(terms[0], prefixes)
-        predicates = _parse_predicate_list(predicate_text, prefixes)
-        target = subjects.setdefault(subject, {})
-        for predicate, values in predicates.items():
-            target.setdefault(predicate, []).extend(values)
-    if not subjects:
+    try:
+        from rdflib import BNode, Graph, Literal, RDF, URIRef
+        from rdflib.collection import Collection
+    except ImportError as exc:
+        raise TurtleProfileError("RDFLib is required; rebuild the ontology deployment image or install rdflib offline") from exc
+    try:
+        graph = Graph().parse(data=text.replace("\ufeff", ""), format="turtle")
+    except Exception as exc:
+        raise TurtleProfileError(f"Invalid Turtle: {exc}") from exc
+    if not graph:
         raise TurtleProfileError("Turtle file contains no RDF statements")
-    return prefixes, subjects
+    def value(term, visiting=frozenset()):
+        if isinstance(term, URIRef):
+            return str(term)
+        if isinstance(term, Literal):
+            result = term.toPython()
+            if isinstance(result, (str, bool, int, float)):
+                return result
+            return str(term)
+        if isinstance(term, BNode):
+            if term in visiting or len(visiting) >= 32:
+                raise TurtleProfileError("Cyclic or deeply nested blank-node expression is unsupported")
+            if (term, RDF.first, None) in graph:
+                try:
+                    return [value(item, visiting | {term}) for item in Collection(graph, term)]
+                except Exception as exc:
+                    raise TurtleProfileError("Invalid RDF list") from exc
+            return predicates(term, visiting | {term})
+        return str(term)
+    def predicates(subject, visiting=frozenset()):
+        result = {}
+        for predicate, obj in sorted(graph.predicate_objects(subject), key=lambda pair: (str(pair[0]), str(pair[1]))):
+            result.setdefault(str(predicate), []).append(value(obj, visiting))
+        return result
+    subjects = {str(subject): predicates(subject) for subject in sorted(set(graph.subjects()), key=str) if isinstance(subject, URIRef)}
+    return {str(prefix or ""): str(uri) for prefix, uri in graph.namespaces()}, subjects
 
 
 def _local_name(uri: Any) -> str:
@@ -352,6 +363,16 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
     ontology_prefixes, ontology = parse_turtle_profile(ontology_text)
     shape_prefixes, shapes = parse_turtle_profile(shapes_text) if shapes_text.strip() else ({}, {})
     prefixes = {**ontology_prefixes, **shape_prefixes}
+    # Accept the supported named-class profile only. Do not silently ignore
+    # unsupported OWL expressions and advertise their constraints as enforced.
+    owl = "http://www.w3.org/2002/07/owl#"
+    subclass = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+    unsupported = {owl + key for key in ("equivalentClass", "unionOf", "intersectionOf", "complementOf", "oneOf", "disjointWith", "imports", "propertyChainAxiom", "inverseOf", "equivalentProperty", "hasKey")}
+    for uri, preds in ontology.items():
+        if unsupported.intersection(preds) or any(not isinstance(v, str) for v in preds.get(subclass, [])):
+            raise TurtleProfileError(f"Unsupported OWL constraint at {uri}; use declared named classes/domain/range and explicit property constraints")
+        if any(not isinstance(v, str) for key in (RDFS_DOMAIN, RDFS_RANGE) for v in preds.get(key, [])):
+            raise TurtleProfileError(f"Anonymous domain/range is unsupported at {uri}")
 
     constraints_by_class: dict[str, list[dict[str, Any]]] = {}
     for predicates in shapes.values():
@@ -387,10 +408,11 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
                     _local_name(item) for item in predicates.get(RDFS_DOMAIN, [])
                 ],
                 "datatype": (
-                    ranges[0]
-                    if ranges
-                    else str(_first(predicates.get(data_type_uri), ""))
+                    ranges[0] if ranges else str(_first(predicates.get(data_type_uri), ""))
                 ),
+                **{k: _first(custom[k]) for k in ("minCount", "maxCount", "minInclusive", "maxInclusive") if k in custom},
+                **({"in": _first(custom["enumValues"]) if isinstance(_first(custom["enumValues"]), list) else custom["enumValues"]} if "enumValues" in custom else {}),
+                **({"minCount": 1} if _first(custom.get("required")) is True else {}),
             }
         )
 
@@ -428,8 +450,9 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
                     raise TurtleProfileError(f"Ambiguous property key {item['name']} in class {name}")
                 inherited[item["name"]] = item
         for item in inherited.values():
-            properties.append({**item, **constraint_map.get(item["name"], {})})
-        known = {item["name"] for item in properties}
+            declared = next((c for c in constraint_map.values() if c.get("pathUri") == item["uri"]), constraint_map.get(item["name"], {}))
+            properties.append({**item, **declared})
+        known = {item["name"] for item in properties} | {_local_name(item.get("uri")) for item in properties}
         properties.extend(
             item
             for item in constraints_by_class.get(name, [])
@@ -460,6 +483,7 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
                 "name": _local_name(uri),
                 "uri": uri,
                 "label": str(_first(predicates.get(RDFS_LABEL), "")),
+                "description": str(_first(predicates.get(RDFS_COMMENT), "")),
                 "domains": [
                     _local_name(item) for item in predicates.get(RDFS_DOMAIN, [])
                 ],
@@ -474,11 +498,16 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
         raise TurtleProfileError("Ontology does not define any owl:Class resources")
 
     classes.sort(key=lambda item: item["name"])
+    for item in classes:
+        declared_keys = {p.get("name") for p in item["properties"]}
+        for key in item["primaryKey"].split(",") if item.get("primaryKey") else []:
+            if key.strip() not in declared_keys:
+                raise TurtleProfileError(f"Primary key {key} is not a declared property of {item['name']}")
     for rel in relations:
         for field in ("domains", "ranges"):
             declared = set(rel[field])
             if declared:
-                rel[field] = sorted(name for name in parents if ancestors(name) & declared)
+                rel[field] = sorted(name for name in parents if declared.issubset(ancestors(name)))
                 if not rel[field]:
                     raise TurtleProfileError(f"Unknown class in {rel['name']} {field}")
     for records in (classes, relations):
@@ -539,13 +568,15 @@ def build_extraction_guidance(profile: dict[str, Any]) -> str:
         label = f" / {item['label']}" if item.get("label") else ""
         description = f": {item['description']}" if item.get("description") else ""
         properties = item.get("properties") or []
+        primary_key = f"; primary key: {item['primaryKey']}" if item.get("primaryKey") else ""
+        title_key = f"; title property: {item['titleProperty']}" if item.get("titleProperty") else ""
         property_text = (
             "; properties: "
             + ", ".join(_format_constraint(prop) for prop in properties)
             if properties
             else ""
         )
-        lines.append(f"- {item['name']}{label}{description}{property_text}")
+        lines.append(f"- {item['name']}{label}{description}{primary_key}{title_key}{property_text}")
     lines.append(
         "Object predicates (source class -> target class; use the exact predicate name):"
     )
@@ -554,7 +585,8 @@ def build_extraction_guidance(profile: dict[str, Any]) -> str:
         ranges = "|".join(item.get("ranges") or ["*"])
         label = f" ({item['label']})" if item.get("label") else ""
         cardinality = f" [{item['cardinality']}]" if item.get("cardinality") else ""
-        lines.append(f"- {item['name']}: {domains} -> {ranges}{label}{cardinality}")
+        description = f": {item['description']}" if item.get("description") else ""
+        lines.append(f"- {item['name']}: {domains} -> {ranges}{label}{cardinality}{description}")
     lines.extend(
         [
             "Ontology extraction rules:",

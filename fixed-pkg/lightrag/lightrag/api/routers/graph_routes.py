@@ -372,7 +372,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             Dict[str, bool]: Dictionary with 'exists' key indicating if entity exists
         """
         try:
-            exists = await rag.chunk_entity_relation_graph.has_node(name)
+            data = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).snapshot)
+            exists = any(n["sourceEntityId"] == name for n in data["entities"])
             return {"exists": exists}
         except Exception as e:
             logger.error(f"Error checking entity existence for '{name}': {str(e)}")
@@ -381,7 +382,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error checking entity existence: {str(e)}"
             )
 
-    @router.post("/graph/entity/edit", dependencies=[Depends(combined_auth)])
     async def update_entity(request: EntityUpdateRequest):
         """
         Update an entity's properties in the knowledge graph
@@ -574,7 +574,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error updating entity: {str(e)}"
             )
 
-    @router.post("/graph/relation/edit", dependencies=[Depends(combined_auth)])
     async def update_relation(request: RelationUpdateRequest):
         """Update a relation's properties in the knowledge graph
 
@@ -612,7 +611,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error updating relation: {str(e)}"
             )
 
-    @router.post("/graph/entity/create", dependencies=[Depends(combined_auth)])
     async def create_entity(request: EntityCreateRequest):
         """
         Create a new entity in the knowledge graph
@@ -688,7 +686,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error creating entity: {str(e)}"
             )
 
-    @router.post("/graph/relation/create", dependencies=[Depends(combined_auth)])
     async def create_relation(request: RelationCreateRequest):
         """
         Create a new relationship between two entities in the knowledge graph
@@ -780,7 +777,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error creating relation: {str(e)}"
             )
 
-    @router.post("/graph/entities/merge", dependencies=[Depends(combined_auth)])
     async def merge_entities(request: EntityMergeRequest):
         """
         Merge multiple entities into a single entity, preserving all relationships
@@ -864,11 +860,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error merging entities: {str(e)}"
             )
 
-    @router.delete(
-        "/graph/entity/delete",
-        response_model=DeletionResult,
-        dependencies=[Depends(combined_auth)],
-    )
     async def delete_entity(request: DeleteEntityRequest):
         """
         Delete an entity and all its relationships from the knowledge graph.
@@ -900,11 +891,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             logger.error(traceback.format_exc())
             raise HTTPException(status_code=500, detail=error_msg)
 
-    @router.delete(
-        "/graph/relation/delete",
-        response_model=DeletionResult,
-        dependencies=[Depends(combined_auth)],
-    )
     async def delete_relation(request: DeleteRelationRequest):
         """
         Delete a relationship between two entities from the knowledge graph.

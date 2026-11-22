@@ -77,7 +77,7 @@ def entity_record(profile, schema, key, name, quote, props, property_claims, rec
     claim["sourceAssertionId"] = stable("claim-", claim)
     return {"sourceEntityId": key, "name": name, "sourceType": schema["name"], "type": schema["name"],
             "ontologyClassUri": schema["uri"], "description": claim["description"], "assertions": [claim],
-            "properties": props, "rawAttributes": {}}
+            "properties": props, "requiredProperties": [p["name"] for p in schema.get("properties", []) if p.get("name") and p.get("minCount", 0)], "rawAttributes": {}}
 
 
 async def extract_document(rag, doc_id, file_path, chunks, cancel):

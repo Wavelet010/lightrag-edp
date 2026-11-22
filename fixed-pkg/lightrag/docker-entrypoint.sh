@@ -25,8 +25,14 @@ if [ "$(id -u)" = "0" ]; then
         # Python source — subdirectories (rm+cp = rsync --delete equivalent)
         for _sub in api chunker edp evaluation kg llm parser sidecar tools; do
             if [ -d /app/lightrag/lightrag/"$_sub" ]; then
-                rm -rf "$_pkg/$_sub" 2>/dev/null || true
-                cp -r /app/lightrag/lightrag/"$_sub" "$_pkg/" 2>/dev/null || true
+                # The mounted source may not contain frontend build artifacts.
+                # Preserve the newly built image WebUI rather than deleting it.
+                if [ "$_sub" = api ] && [ ! -d /app/lightrag/lightrag/api/webui ] && [ -d "$_pkg/api/webui" ]; then
+                    cp -r /app/lightrag/lightrag/api/. "$_pkg/api/"
+                else
+                    rm -rf "$_pkg/$_sub"
+                    cp -r /app/lightrag/lightrag/"$_sub" "$_pkg/"
+                fi
             fi
         done
         # Python source — root-level .py files

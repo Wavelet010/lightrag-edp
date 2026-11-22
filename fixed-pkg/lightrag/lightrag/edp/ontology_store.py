@@ -109,6 +109,9 @@ class OntologyStore:
             return item
 
         entities = [aggregate(entities[k]) for k in sorted(entities)]
+        for item in entities:
+            item["missingRequired"] = sorted(set(item.get("requiredProperties", [])) - set(item["properties"]))
+            item["complete"] = not item["missingRequired"]
         names = {e["sourceEntityId"] for e in entities}
         relations = [aggregate(relations[k]) for k in sorted(relations)
                      if relations[k]["sourceEntityId"] in names and relations[k]["targetEntityId"] in names]
