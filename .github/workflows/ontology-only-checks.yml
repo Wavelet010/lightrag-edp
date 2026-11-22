@@ -1,0 +1,49 @@
+name: Ontology-only regression
+
+on:
+  pull_request:
+    paths:
+      - "fixed-pkg/lightrag/**"
+      - "fixed-pkg/Dockerfile"
+      - "fixed-pkg/docker-compose.deploy.yml"
+      - ".github/workflows/ontology-only-checks.yml"
+  push:
+    branches: [codex/ontology-prompt-properties]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fixed-pkg/lightrag
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install API and extraction test dependencies
+        run: python -m pip install -e ".[api]" pytest pytest-asyncio
+      - name: Validate Python module syntax
+        run: python -m compileall -q lightrag/edp/ontology_extract.py lightrag/edp/ontology_store.py lightrag/kg/ontology_null_impl.py lightrag/api/routers/graph_routes.py
+      - name: Ontology store and extraction tests
+        run: python -m pytest tests/edp/test_ontology_store.py -q
+
+  webui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fixed-pkg/lightrag/lightrag_webui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: fixed-pkg/lightrag/lightrag_webui/package-lock.json
+      - name: Install UI dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Build Sigma ontology graph
+        run: npm run build

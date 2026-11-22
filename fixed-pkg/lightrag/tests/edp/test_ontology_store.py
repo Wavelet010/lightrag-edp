@@ -146,3 +146,39 @@ def test_null_storage_rejects_legacy_writes():
         with pytest.raises(RuntimeError, match="disabled"):
             await g.upsert_node("x", {})
     asyncio.run(check())
+
+
+def test_ontology_graph_filters_and_page_are_global(tmp_path):
+    store = OntologyStore(tmp_path, "paged")
+    def doc(doc_id, relname):
+        def node(key):
+            assertion = {"sourceAssertionId": stable("claim-", doc_id, key),
+                         "properties": {"id": key}, "sourceChunkIds": [doc_id],
+                         "filePaths": [doc_id]}
+            return {"sourceEntityId": key, "name": key, "type": "Device",
+                    "properties": {"id": key}, "assertions": [assertion]}
+        relation = {
+            "sourceRelationId": stable("rel-", doc_id, relname),
+            "sourceEntityId": "device-A", "targetEntityId": "device-B",
+            "predicate": relname,
+            "assertions": [{"sourceAssertionId": stable("ra-", doc_id),
+                            "properties": {}, "sourceChunkIds": [doc_id],
+                            "filePaths": [doc_id]}]
+        }
+        return {
+            "entities": [node("device-A"), node("device-B")],
+            "relations": [relation],
+            "evidence": [{"chunkId": doc_id, "content": "data", "filePath": doc_id}],
+        }
+    store.replace("first", "profile", doc("first", "connected"))
+    store.replace("second", "profile", doc("second", "manages"))
+    facets = store.facets()
+    assert next(f for f in facets["types"] if f["name"] == "Device")["count"] == 2
+    assert {r["name"] for r in facets["predicates"]} == {"connected", "manages"}
+    all_graph = store.graph("*", limit=10, predicates=["connected"], sources=["first"])
+    assert len(all_graph["nodes"]) == 2
+    assert [edge["type"] for edge in all_graph["edges"]] == ["connected"]
+    assert store.graph("*", limit=1, page=2)["total_nodes"] == 2
+    assert store.graph("*", limit=1, page=2)["page"] == 2
+    assert store.graph("*", limit=10, types=["Zone"])["nodes"] == []
+    assert len(store.graph("device-A", limit=10)["edges"]) == 2
