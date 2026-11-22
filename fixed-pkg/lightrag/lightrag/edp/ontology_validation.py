@@ -6,15 +6,24 @@ alone cannot prevent a model from inventing schema fields or illegal edges.
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, date
 from typing import Any
 
 
 def _property_value(value: Any, spec: dict[str, Any]) -> tuple[bool, Any]:
     dtype = str(spec.get("datatype") or "").casefold()
-    if value is None or isinstance(value, (list, dict)):
+    if isinstance(value, list):
+        if not value or spec.get("maxCount") == 1:
+            return False, None
+        if spec.get("maxCount") is not None and len(value) > int(spec["maxCount"]):
+            return False, None
+        converted = [_property_value(v, spec) for v in value if not isinstance(v, (list, dict))]
+        if len(converted) != len(value) or not all(ok for ok, _ in converted):
+            return False, None
+        return True, [v for _, v in converted]
+    if value is None or isinstance(value, dict):
         return False, None
-    if dtype in {"integer", "int", "nonnegativeinteger", "positiveinteger"}:
+    if dtype in {"integer", "int", "long", "short", "byte", "unsignedint", "unsignedlong", "unsignedshort", "unsignedbyte", "nonnegativeinteger", "positiveinteger", "negativeinteger", "nonpositiveinteger"}:
         if isinstance(value, bool):
             return False, None
         try:
@@ -26,6 +35,11 @@ def _property_value(value: Any, spec: dict[str, Any]) -> tuple[bool, Any]:
         if dtype == "nonnegativeinteger" and parsed < 0:
             return False, None
         if dtype == "positiveinteger" and parsed <= 0:
+            return False, None
+        bounds = {"long": (-(2**63), 2**63-1), "int": (-(2**31), 2**31-1), "short": (-32768,32767), "byte": (-128,127), "unsignedlong": (0,2**64-1), "unsignedint": (0,2**32-1), "unsignedshort": (0,65535), "unsignedbyte": (0,255)}
+        if dtype in bounds and not bounds[dtype][0] <= parsed <= bounds[dtype][1]:
+            return False, None
+        if (dtype == "negativeinteger" and parsed >= 0) or (dtype == "nonpositiveinteger" and parsed > 0):
             return False, None
         value = parsed
     elif dtype in {"float", "double", "decimal", "number"}:
@@ -44,7 +58,12 @@ def _property_value(value: Any, spec: dict[str, Any]) -> tuple[bool, Any]:
         if not isinstance(value, str):
             return False, None
         try:
-            datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if dtype == "date":
+                date.fromisoformat(value)
+            else:
+                if "T" not in value:
+                    return False, None
+                datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
             return False, None
     else:
