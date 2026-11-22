@@ -97,3 +97,52 @@ def test_invalid_json_fails_not_empty_success():
     with pytest.raises(ValueError, match="invalid extraction JSON"):
         asyncio.run(extract_document(rag,"d","f",{"c":{"content":"some text"}},cancel))
     assert len(calls) == 3
+
+
+def test_bounded_map_limits_workers_and_preserves_order():
+    from lightrag.edp.ontology_extract import bounded_map
+    active, peak = 0, 0
+    async def worker(i):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01 * (5 - i) / 5)
+        active -= 1
+        return i * i
+    assert asyncio.run(bounded_map(list(range(5)), worker, 3)) == [0, 1, 4, 9, 16]
+    assert peak == 3
+
+def test_bounded_map_cancels_siblings_on_error():
+    from lightrag.edp.ontology_extract import bounded_map
+    import pytest
+    seen = []
+    async def worker(i):
+        try:
+            if i == 0:
+                await asyncio.sleep(0)
+                raise ValueError("intentional")
+            await asyncio.sleep(0.2)
+            seen.append(i)
+        finally:
+            seen.append(f"done-{i}")
+    with pytest.raises(ValueError, match="intentional"):
+        asyncio.run(bounded_map([0, 1, 2, 3], worker, 2))
+    assert 1 not in seen and 2 not in seen
+
+def test_null_storage_rejects_legacy_writes():
+    from lightrag.kg import verify_storage_implementation
+    from lightrag.kg.ontology_null_impl import OntologyNullVectorStorage, OntologyNullGraphStorage
+    import pytest
+    verify_storage_implementation("VECTOR_STORAGE", "OntologyNullVectorStorage")
+    verify_storage_implementation("GRAPH_STORAGE", "OntologyNullGraphStorage")
+    v = OntologyNullVectorStorage(namespace="v", workspace="test", global_config={}, embedding_func=lambda *a: None)
+    g = OntologyNullGraphStorage(namespace="g", workspace="test", global_config={}, embedding_func=lambda *a: None)
+    async def check():
+        assert (await v.drop())["status"] == "success"
+        assert (await g.drop())["status"] == "success"
+        assert (await g.get_all_nodes()) == []
+        with pytest.raises(RuntimeError, match="disabled"):
+            await v.upsert({"x": {"content": "no embedding"}})
+        with pytest.raises(RuntimeError, match="disabled"):
+            await g.upsert_node("x", {})
+    asyncio.run(check())

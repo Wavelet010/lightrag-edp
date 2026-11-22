@@ -21,16 +21,14 @@ RUN apt-get update \
         curl build-essential pkg-config gosu \
     && rm -rf /var/lib/apt/lists/*
 
-# Rust (pymilvus 等包编译需要，自动适配当前架构)
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-ENV PATH="/root/.cargo/bin:${PATH}"
+# Ontology-only image excludes Rust and Milvus compilation.
 
 WORKDIR /app
 
 # pip 安装（从本地源码安装所有依赖）
 COPY pyproject.toml setup.py uv.lock ./
 COPY lightrag/ ./lightrag/
-RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple ".[api,offline]"
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple ".[api]"
 
 # 前端静态文件
 COPY --from=frontend-builder /app/lightrag/api/webui ./lightrag/api/webui

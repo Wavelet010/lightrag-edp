@@ -1933,8 +1933,8 @@ def _resolve_text_chunking(
             rag.addon_params, process_options=process_options
         )
 
-    if chunking.strategy == "semantic_vector":
-        raise ValueError("Vector-semantic chunking is unavailable in ontology-only mode; choose fixed_token or recursive_character")
+    if chunking.strategy in {"semantic_vector", "paragraph_semantic"}:
+        raise ValueError("Semantic/vector chunking is disabled in ontology-only mode; use fixed_token, recursive_character or structure_aware")
     process_options = _STRATEGY_TO_PROCESS_OPTION[chunking.strategy]
     chunk_options = resolve_chunk_options(
         rag.addon_params, process_options=process_options

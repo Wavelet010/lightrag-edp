@@ -1946,8 +1946,8 @@ def create_app(args):
     async def no_embedding(*args, **kwargs):
         raise RuntimeError("Embedding is disabled in ontology extraction-only mode; select fixed-token or structural chunking")
     embedding_func = EmbeddingFunc(embedding_dim=1, func=no_embedding, max_token_size=8192, model_name="disabled")
-    args.vector_storage = "NanoVectorDBStorage"
-    args.graph_storage = "NetworkXStorage"
+    args.vector_storage = "OntologyNullVectorStorage"
+    args.graph_storage = "OntologyNullGraphStorage"
     args.rerank_binding = "null"
 
     # Configure rerank function based on args.rerank_bindingparameter

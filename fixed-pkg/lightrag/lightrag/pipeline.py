@@ -2161,6 +2161,9 @@ class _PipelineMixin:
                     (content_data or {}).get("process_options", "")
                 )
 
+                if doc_process_opts.chunking_explicit and doc_process_opts.chunking in {"P", "V"}:
+                    raise ValueError("Semantic/vector chunking is disabled in ontology-only mode")
+
                 # Resume guard: if content was already extracted under
                 # earlier process_options, purge stale chunks + KG before
                 # rebuilding.
