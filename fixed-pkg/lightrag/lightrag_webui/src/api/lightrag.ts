@@ -23,6 +23,27 @@ export type LightragEdgeType = {
 export type LightragGraphType = {
   nodes: LightragNodeType[]
   edges: LightragEdgeType[]
+  total_nodes?: number
+  total_relations?: number
+  page?: number
+  page_size?: number
+  total_pages?: number
+  is_truncated?: boolean
+}
+
+export type GraphFacet = { name: string; count: number }
+export type OntologyGraphFacets = {
+  types: GraphFacet[]
+  predicates: GraphFacet[]
+  files: GraphFacet[]
+  totals: { entities: number; relations: number; files: number }
+}
+
+export type OntologyGraphQuery = {
+  types?: string[]
+  predicates?: string[]
+  sources?: string[]
+  page?: number
 }
 
 export type OntologyProfileStatus = {
@@ -570,9 +591,24 @@ axiosInstance.interceptors.response.use(
 export const queryGraphs = async (
   label: string,
   maxDepth: number,
-  maxNodes: number
+  maxNodes: number,
+  options: OntologyGraphQuery = {}
 ): Promise<LightragGraphType> => {
-  const response = await axiosInstance.get(`/graphs?label=${encodeURIComponent(label)}&max_depth=${maxDepth}&max_nodes=${maxNodes}`)
+  const params = new URLSearchParams({
+    label,
+    max_depth: String(maxDepth),
+    max_nodes: String(maxNodes),
+    page: String(options.page ?? 1)
+  })
+  options.types?.forEach(type => params.append('types', type))
+  options.predicates?.forEach(predicate => params.append('predicates', predicate))
+  options.sources?.forEach(source => params.append('sources', source))
+  const response = await axiosInstance.get(`/graphs?${params.toString()}`)
+  return response.data
+}
+
+export const getOntologyGraphFacets = async (): Promise<OntologyGraphFacets> => {
+  const response = await axiosInstance.get('/graph/ontology/facets')
   return response.data
 }
 
