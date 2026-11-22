@@ -123,12 +123,12 @@ def validate_extraction_mode(rag: LightRAG, extraction_mode: ExtractionMode) -> 
     """Fail synchronously when ontology extraction has no active profile."""
 
     if extraction_mode != "ontology":
-        return
+        raise HTTPException(status_code=422, detail="Only ontology extraction is supported")
     try:
         profile = load_ontology_profile(rag.working_dir, rag.workspace)
     except TurtleProfileError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    if not profile:
+    if not profile or not profile.get("promptText"):
         raise HTTPException(
             status_code=409,
             detail=(
@@ -451,7 +451,7 @@ class InsertTextRequest(BaseModel):
         description="EDP parser profile name (e.g., 'oled_research_v1')",
     )
     extraction_mode: ExtractionMode = Field(
-        default="default",
+        default="ontology",
         description="Entity/relation extraction mode: original LightRAG or active ontology constraints",
     )
 
@@ -508,7 +508,7 @@ class InsertTextsRequest(BaseModel):
         description="EDP parser profile name (e.g., 'oled_research_v1')",
     )
     extraction_mode: ExtractionMode = Field(
-        default="default",
+        default="ontology",
         description="Shared entity/relation extraction mode for all texts",
     )
 
@@ -2387,6 +2387,9 @@ async def background_delete_documents(
                 file_path = (
                     getattr(result, "file_path", "-") if "result" in locals() else "-"
                 )
+                if result.status in {"success", "not_found"}:
+                    from lightrag.edp.ontology_store import OntologyStore
+                    await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).delete, doc_id)
                 if result.status == "success":
                     successful_deletions.append(doc_id)
                     success_msg = (
@@ -2652,7 +2655,7 @@ def create_document_routes(
         chunking: Optional[str] = Form(None),
         profile: Optional[str] = Form(None),
         skip_graph: bool = Form(False),
-        extraction_mode: ExtractionMode = Form("default"),
+        extraction_mode: ExtractionMode = Form("ontology"),
     ):
         """
         Upload a file to the input directory and index it.
@@ -2748,6 +2751,8 @@ def create_document_routes(
             # after the current batch.
             slot_reserved = await _reserve_enqueue_slot(rag)
             validate_extraction_mode(rag, extraction_mode)
+            if skip_graph:
+                raise HTTPException(status_code=422, detail="Ontology extraction cannot be skipped")
 
             # Sanitize filename to prevent Path Traversal attacks
             safe_filename = sanitize_filename(file.filename, doc_manager.input_dir)
@@ -3331,6 +3336,11 @@ def create_document_routes(
                 if "history_messages" in pipeline_status:
                     pipeline_status["history_messages"].append(error_message)
                 return ClearDocumentsResponse(status="fail", message=error_message)
+
+            # Preserve the authoritative records on a partial legacy storage deletion.
+            if storage_error_count == 0:
+                from lightrag.edp.ontology_store import OntologyStore
+                await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).clear)
 
             # Log file deletion start
             if "history_messages" in pipeline_status:

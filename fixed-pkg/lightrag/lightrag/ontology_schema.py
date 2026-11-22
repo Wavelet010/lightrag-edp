@@ -394,6 +394,19 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
             }
         )
 
+    # Named-class inheritance. Reject ambiguous local identifiers below.
+    parent_predicate = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+    parents = { _local_name(uri): {_local_name(v) for v in preds.get(parent_predicate, []) if isinstance(v, str)}
+                for uri, preds in ontology.items() if OWL_CLASS in preds.get(RDF_TYPE, []) }
+    def ancestors(name):
+        seen, pending = {name}, list(parents.get(name, []))
+        while pending:
+            parent = pending.pop()
+            if parent in seen:
+                continue
+            seen.add(parent)
+            pending.extend(parents.get(parent, []))
+        return seen
     property_by_domain: dict[str, list[dict[str, Any]]] = {}
     for item in data_properties:
         for domain in item["domains"]:
@@ -408,7 +421,13 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
             item["path"]: item for item in constraints_by_class.get(name, [])
         }
         properties = []
-        for item in property_by_domain.get(name, []):
+        inherited = {}
+        for domain in sorted(ancestors(name)):
+            for item in property_by_domain.get(domain, []):
+                if item["name"] in inherited and inherited[item["name"]]["uri"] != item["uri"]:
+                    raise TurtleProfileError(f"Ambiguous property key {item['name']} in class {name}")
+                inherited[item["name"]] = item
+        for item in inherited.values():
             properties.append({**item, **constraint_map.get(item["name"], {})})
         known = {item["name"] for item in properties}
         properties.extend(
@@ -455,6 +474,16 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
         raise TurtleProfileError("Ontology does not define any owl:Class resources")
 
     classes.sort(key=lambda item: item["name"])
+    for rel in relations:
+        for field in ("domains", "ranges"):
+            declared = set(rel[field])
+            if declared:
+                rel[field] = sorted(name for name in parents if ancestors(name) & declared)
+                if not rel[field]:
+                    raise TurtleProfileError(f"Unknown class in {rel['name']} {field}")
+    for records in (classes, relations):
+        if len({r["name"].casefold() for r in records}) != len(records):
+            raise TurtleProfileError("Ambiguous local ontology names; use unique class and predicate names")
     relations.sort(key=lambda item: item["name"])
     data_properties.sort(key=lambda item: item["name"])
     profile = {

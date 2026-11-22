@@ -20,6 +20,7 @@ from fastapi import (
 from pydantic import BaseModel, Field, field_validator
 
 from lightrag.base import DeletionResult
+from lightrag.edp.ontology_store import OntologyStore
 from lightrag.edp.ontology_export import export_runtime_graph
 from lightrag.ontology_schema import (
     MAX_ONTOLOGY_FILE_BYTES,
@@ -177,6 +178,11 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
         """Import one OWL/Turtle ontology for schema-guided extraction."""
 
         await check_pipeline_busy_or_raise(rag)
+        if await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).count):
+            raise HTTPException(status_code=409, detail="Clear previously extracted documents before replacing ontology/prompt")
+        counts = await rag.doc_status.get_all_status_counts()
+        if any(counts.values()):
+            raise HTTPException(status_code=409, detail="Clear old documents and failed jobs before changing configuration")
         ontology_text = await _read_turtle_upload(ontology, "Ontology")
         from lightrag.edp.ontology_upload import MAX_PROMPT_FILE_BYTES, decode_prompt_upload
 
@@ -213,6 +219,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
         """Disable and remove the active workspace ontology profile."""
 
         await check_pipeline_busy_or_raise(rag)
+        if await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).count) or any((await rag.doc_status.get_all_status_counts()).values()):
+            raise HTTPException(status_code=409, detail="Clear documents before removing ontology")
         removed = delete_ontology_profile(rag.working_dir, rag.workspace)
         rag.addon_params["ontology_schema_revision"] = ""
         return {"active": False, "removed": removed}
@@ -222,23 +230,16 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
         """Download extracted entities and relations, never ontology definitions."""
 
         try:
-            from lightrag.edp.ontology_export import (
-                to_detailed_graph_json,
-                to_simple_graph_json,
-            )
-
-            if format == "ontology":
-                from lightrag.edp.ontology_records import export_ontology_instances
-
-                payload = await export_ontology_instances(rag)
-            else:
-                profile = load_ontology_profile(rag.working_dir, rag.workspace)
-                payload = await export_runtime_graph(rag, profile)
-                payload = (
-                    to_detailed_graph_json(payload)
-                    if format == "full"
-                    else to_simple_graph_json(payload)
-                )
+            payload = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).snapshot)
+            if format != "ontology":
+                payload = {
+                    "entities": [{"name": n["name"], "type": n["type"], "id": n["sourceEntityId"],
+                                  "properties": n["properties"], "assertions": n["assertions"]}
+                                 for n in payload["entities"]],
+                    "relations": [{"source": r["sourceEntityId"], "target": r["targetEntityId"],
+                                   "predicate": r["predicate"], "properties": r["properties"], "assertions": r["assertions"]}
+                                  for r in payload["relations"]],
+                }
             workspace = str(rag.workspace or "default")
             filename = f"lightrag-extraction-{workspace}-{format}.json"
             return Response(
@@ -262,7 +263,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             List[str]: List of graph labels
         """
         try:
-            return await rag.get_graph_labels()
+            data = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).snapshot)
+            return [n["sourceEntityId"] for n in data["entities"]]
         except Exception as e:
             logger.error(f"Error getting graph labels: {str(e)}")
             logger.error(traceback.format_exc())
@@ -286,7 +288,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             List[str]: List of popular labels sorted by degree (highest first)
         """
         try:
-            return await rag.chunk_entity_relation_graph.get_popular_labels(limit)
+            data = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).graph, "*", 1, limit)
+            return [n["id"] for n in data["nodes"]]
         except Exception as e:
             logger.error(f"Error getting popular labels: {str(e)}")
             logger.error(traceback.format_exc())
@@ -312,7 +315,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             List[str]: List of matching labels sorted by relevance
         """
         try:
-            return await rag.chunk_entity_relation_graph.search_labels(q, limit)
+            data = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).snapshot)
+            return [n["sourceEntityId"] for n in data["entities"] if q.casefold() in n["name"].casefold() or q.casefold() in n["sourceEntityId"].casefold()][:limit]
         except Exception as e:
             logger.error(f"Error searching labels with query '{q}': {str(e)}")
             logger.error(traceback.format_exc())
@@ -346,11 +350,7 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 f"get_knowledge_graph called with label: '{label}' (length: {len(label)}, repr: {repr(label)})"
             )
 
-            return await rag.get_knowledge_graph(
-                node_label=label,
-                max_depth=max_depth,
-                max_nodes=max_nodes,
-            )
+            return await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).graph, label, max_depth, min(max_nodes, 200))
         except Exception as e:
             logger.error(f"Error getting knowledge graph for label '{label}': {str(e)}")
             logger.error(traceback.format_exc())
