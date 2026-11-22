@@ -29,6 +29,7 @@ def test_transactional_snapshot_and_removal(tmp_path):
     store.replace("d1","p",doc("d1","P"))
     store.replace("d2","p",doc("d2","Q"))
     assert len(store.snapshot()["relations"])==2
+    assert store.snapshot() == store.snapshot()
     assert len(store.graph()["edges"])==2
     store.delete("d1")
     reopened=OntologyStore(tmp_path,"demo")
@@ -61,3 +62,38 @@ def test_two_pass_extract_uses_explicit_candidate_ids(tmp_path):
     assert len(result["entities"])==2
     assert result["relations"][0]["sourceEntityId"]==a
     assert result["relations"][0]["targetEntityId"]==b
+
+
+def test_standard_turtle_and_inherited_constraints():
+    from lightrag.ontology_schema import compile_ontology_profile
+    from lightrag.edp.ontology_validation import _property_value
+    ttl = """
+    PREFIX ex: <http://example.test/>
+    PREFIX owl: <http://www.w3.org/2002/07/owl#>
+    PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    ex:Device a owl:Class .
+    ex:Camera a owl:Class ; rdfs:subClassOf ex:Device .
+    ex:serial a owl:DatatypeProperty ; rdfs:domain ex:Device ; rdfs:range xsd:long .
+    ex:attached a owl:ObjectProperty ; rdfs:domain ex:Device ; rdfs:range ex:Device .
+    """
+    profile = compile_ontology_profile(ttl)
+    camera = next(c for c in profile["classes"] if c["name"] == "Camera")
+    assert camera["properties"][0]["name"] == "serial"
+    assert "Camera" in profile["relations"][0]["domains"]
+    assert _property_value(2**63, {"datatype":"long"}) == (False, None)
+
+
+def test_invalid_json_fails_not_empty_success():
+    import pytest
+    profile = {"profileId":"p","promptText":"rules","extractionGuidance":"schema","classes":[],"relations":[]}
+    calls = []
+    async def llm(*args, **kwargs):
+        calls.append(1)
+        return "{}"
+    async def cancel():
+        pass
+    rag = SimpleNamespace(_build_entity_extraction_global_config=lambda mode: {"ontology_profile":profile,"role_llm_funcs":{"extract":llm}})
+    with pytest.raises(ValueError, match="invalid extraction JSON"):
+        asyncio.run(extract_document(rag,"d","f",{"c":{"content":"some text"}},cancel))
+    assert len(calls) == 3

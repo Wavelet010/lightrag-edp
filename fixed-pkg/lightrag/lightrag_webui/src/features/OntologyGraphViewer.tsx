@@ -83,6 +83,7 @@ export default function OntologyGraphViewer() {
           {node && <button className="border rounded px-2 my-2" onClick={()=>{setFilter(node.id);setRevision(n=>n+1)}}>{zh?'展开关联':'Expand'}</button>}
           <p className="break-all text-xs text-muted-foreground">{selected}</p>
           <table className="w-full text-sm my-3"><tbody>{Object.entries(detail.properties||{}).map(([k,v])=><tr key={k} className="border-b"><th className="text-left p-1">{k}</th><td className="break-all p-1">{JSON.stringify(v)}</td></tr>)}</tbody></table>
+          {(detail.missingRequired||[]).length>0 && <p className="text-amber-600">{zh?"未抽取到必填属性：":"Missing required attributes: "}{detail.missingRequired.join(", ")}</p>}
           {Object.keys(detail.propertyConflicts||{}).length>0 && <p className="text-amber-600">{zh?'存在多个来源值，请查看断言':'Conflicting source values'}</p>}
           {(detail.assertions||[]).map((a:Record<string,any>,i:number)=><details key={a.sourceAssertionId||i} className="border-t py-2"><summary>{a.filePaths?.join(', ')} · {a.confidence??'—'}</summary>
             <p className="whitespace-pre-wrap text-sm">{a.evidenceQuote}</p>

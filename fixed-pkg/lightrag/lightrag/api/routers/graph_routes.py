@@ -6,6 +6,7 @@ import asyncio
 import json
 import traceback
 from pathlib import Path
+from contextlib import asynccontextmanager
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import (
@@ -32,7 +33,7 @@ from lightrag.ontology_schema import (
 )
 from lightrag.utils import logger
 from ..utils_api import get_combined_auth_dependency
-from .document_routes import check_pipeline_busy_or_raise
+from .document_routes import check_pipeline_busy_or_raise, _acquire_destructive_busy, _release_destructive_busy
 
 
 class EntityUpdateRequest(BaseModel):
@@ -160,6 +161,16 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=400, detail=f"{role} file must be UTF-8 encoded"
             ) from exc
 
+    @asynccontextmanager
+    async def profile_change():
+        acquired, reason = await _acquire_destructive_busy(rag)
+        if not acquired:
+            raise HTTPException(status_code=409, detail=reason or "Pipeline busy")
+        try:
+            yield
+        finally:
+            await _release_destructive_busy(rag)
+
     @router.get("/ontology", dependencies=[Depends(combined_auth)])
     async def get_ontology_profile_status():
         """Return the active workspace ontology extraction profile."""
@@ -177,53 +188,53 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
     ):
         """Import one OWL/Turtle ontology for schema-guided extraction."""
 
-        await check_pipeline_busy_or_raise(rag)
-        if await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).count):
-            raise HTTPException(status_code=409, detail="Clear previously extracted documents before replacing ontology/prompt")
-        counts = await rag.doc_status.get_all_status_counts()
-        if any(counts.values()):
-            raise HTTPException(status_code=409, detail="Clear old documents and failed jobs before changing configuration")
-        ontology_text = await _read_turtle_upload(ontology, "Ontology")
-        from lightrag.edp.ontology_upload import MAX_PROMPT_FILE_BYTES, decode_prompt_upload
+        async with profile_change():
+            if await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).count):
+                raise HTTPException(status_code=409, detail="Clear previously extracted documents before replacing ontology/prompt")
+            counts = await rag.doc_status.get_all_status_counts()
+            if any(counts.values()):
+                raise HTTPException(status_code=409, detail="Clear old documents and failed jobs before changing configuration")
+            ontology_text = await _read_turtle_upload(ontology, "Ontology")
+            from lightrag.edp.ontology_upload import MAX_PROMPT_FILE_BYTES, decode_prompt_upload
 
-        content = await prompt.read(MAX_PROMPT_FILE_BYTES + 1)
-        if len(content) > MAX_PROMPT_FILE_BYTES:
-            raise HTTPException(status_code=413, detail="Prompt file exceeds 2 MiB")
-        try:
-            prompt_text = decode_prompt_upload(prompt.filename or "", content)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        try:
-            profile = save_ontology_profile(
-                rag.working_dir,
-                rag.workspace,
-                ontology_text,
-                ontology_filename=ontology.filename or "ontology.ttl",
-                prompt_text=prompt_text,
-                prompt_filename=prompt.filename or "prompt.txt",
-            )
-            # ObservableAddonParams marks the derived prompt cache dirty.  The
-            # next document extraction reloads the just-committed profile.
-            rag.addon_params["ontology_schema_revision"] = profile["profileId"]
-            return ontology_profile_status(profile)
-        except TurtleProfileError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except OSError as exc:
-            logger.error(f"Failed to persist ontology profile: {exc}")
-            raise HTTPException(
-                status_code=500, detail=f"Failed to persist ontology profile: {exc}"
-            ) from exc
+            content = await prompt.read(MAX_PROMPT_FILE_BYTES + 1)
+            if len(content) > MAX_PROMPT_FILE_BYTES:
+                raise HTTPException(status_code=413, detail="Prompt file exceeds 2 MiB")
+            try:
+                prompt_text = decode_prompt_upload(prompt.filename or "", content)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            try:
+                profile = save_ontology_profile(
+                    rag.working_dir,
+                    rag.workspace,
+                    ontology_text,
+                    ontology_filename=ontology.filename or "ontology.ttl",
+                    prompt_text=prompt_text,
+                    prompt_filename=prompt.filename or "prompt.txt",
+                )
+                # ObservableAddonParams marks the derived prompt cache dirty.  The
+                # next document extraction reloads the just-committed profile.
+                rag.addon_params["ontology_schema_revision"] = profile["profileId"]
+                return ontology_profile_status(profile)
+            except TurtleProfileError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except OSError as exc:
+                logger.error(f"Failed to persist ontology profile: {exc}")
+                raise HTTPException(
+                    status_code=500, detail=f"Failed to persist ontology profile: {exc}"
+                ) from exc
 
     @router.delete("/ontology", dependencies=[Depends(combined_auth)])
     async def remove_ontology_profile():
         """Disable and remove the active workspace ontology profile."""
 
-        await check_pipeline_busy_or_raise(rag)
-        if await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).count) or any((await rag.doc_status.get_all_status_counts()).values()):
-            raise HTTPException(status_code=409, detail="Clear documents before removing ontology")
-        removed = delete_ontology_profile(rag.working_dir, rag.workspace)
-        rag.addon_params["ontology_schema_revision"] = ""
-        return {"active": False, "removed": removed}
+        async with profile_change():
+            if await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).count) or any((await rag.doc_status.get_all_status_counts()).values()):
+                raise HTTPException(status_code=409, detail="Clear documents before removing ontology")
+            removed = delete_ontology_profile(rag.working_dir, rag.workspace)
+            rag.addon_params["ontology_schema_revision"] = ""
+            return {"active": False, "removed": removed}
 
     @router.get("/graph/export", dependencies=[Depends(combined_auth)])
     async def export_graph_json(format: Literal["full", "simple", "ontology"] = Query("simple")):

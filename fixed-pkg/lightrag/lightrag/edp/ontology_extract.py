@@ -143,14 +143,15 @@ async def extract_document(rag, doc_id, file_path, chunks, cancel):
 
     task = ('Extract entities and attributes, not relationships. Return {"entities":[{"ref":"local-1","name":"literal name","type":"ExactClass",'
             '"description":"description","evidence":"verbatim quote","confidence":0.9,"properties":{"exactKey":{"value":"value","evidence":"verbatim quote for this property","confidence":0.9}}}]}. '
-            f'Local ref must be unique. Never merge distinct identifiers. Include explicit attributes. Return fewer than {maximum} entities if possible; empty array if none.')
+            f'Local ref must be unique. Never merge distinct identifiers. Include all explicit attributes. Return at most {maximum} entities; set overflow true if more facts exist; do not silently truncate. Empty array if none.')
 
     async def entity_records(segment, path="0"):
         if over_budget(task, segment):
             left, right = split_text(segment)
             return (await entity_records(left,path+"a")) + (await entity_records(right,path+"b"))
-        results = (await request(task, segment, ("entities",)))["entities"]
-        if len(results) >= maximum:
+        response = await request(task, segment, ("entities",))
+        results = response["entities"]
+        if response.get("overflow") is True or len(results) >= maximum:
             left, right = split_text(segment)
             return (await entity_records(left,path+"a")) + (await entity_records(right,path+"b"))
         return [(path, record, segment) for record in results]
@@ -190,14 +191,14 @@ async def extract_document(rag, doc_id, file_path, chunks, cancel):
                  '"attributes":[{"id":"candidate id","evidence":"current verbatim quote","confidence":0.9,'
                  '"properties":{"exactKey":{"value":"value","evidence":"verbatim quote","confidence":0.9}}}]}. '
                  'Do not infer solely from candidate proximity. For explicitly schema-defined relation attributes use the same value/evidence/confidence object. '
-                 'Do not repeat already supplied properties. Candidates:\n' + canonical(list(near.values())))
+                 'Do not repeat already supplied properties. Set overflow true when the output cannot include all supported records. Candidates:\n' + canonical(list(near.values())))
 
         async def relation_records(segment):
             if over_budget(task2,segment):
                 left,right=split_text(segment)
                 return (await relation_records(left))+(await relation_records(right))
             result=await request(task2,segment,("relationships","attributes"))
-            if len(result["relationships"])+len(result["attributes"])>=max_relations:
+            if result.get("overflow") is True or len(result["relationships"])+len(result["attributes"])>=max_relations:
                 left,right=split_text(segment)
                 return (await relation_records(left))+(await relation_records(right))
             return [(result,segment)]

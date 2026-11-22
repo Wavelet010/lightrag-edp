@@ -446,6 +446,9 @@ def compile_ontology_profile(ontology_text: str, shapes_text: str = "") -> dict[
         inherited = {}
         for domain in sorted(ancestors(name)):
             for item in property_by_domain.get(domain, []):
+                # Repeated rdfs:domain statements are conjunctive in RDF/OWL.
+                if not set(item["domains"]).issubset(ancestors(name)):
+                    continue
                 if item["name"] in inherited and inherited[item["name"]]["uri"] != item["uri"]:
                     raise TurtleProfileError(f"Ambiguous property key {item['name']} in class {name}")
                 inherited[item["name"]] = item

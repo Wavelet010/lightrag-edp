@@ -48,6 +48,7 @@ class OntologyStore:
             return db.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
 
     def replace(self, doc_id, profile_id, payload):
+        payload = {**payload, "publishedAt": datetime.now(timezone.utc).isoformat()}
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             profiles = db.execute("SELECT DISTINCT profile_id FROM documents WHERE doc_id != ?", (doc_id,)).fetchall()
@@ -69,8 +70,11 @@ class OntologyStore:
             db.execute("BEGIN")
             rows = db.execute("SELECT payload FROM documents ORDER BY doc_id").fetchall()
         entities, relations, evidence = {}, {}, {}
+        timestamps = []
         for (raw,) in rows:
             payload = json.loads(raw)
+            if payload.get("publishedAt"):
+                timestamps.append(payload["publishedAt"])
             for item in payload["entities"]:
                 key = item["sourceEntityId"]
                 if key not in entities:
@@ -117,10 +121,13 @@ class OntologyStore:
                      if relations[k]["sourceEntityId"] in names and relations[k]["targetEntityId"] in names]
         used = {c for item in entities + relations for c in item["sourceChunkIds"]}
         data = {"entities": entities, "relations": relations, "evidence": [evidence[k] for k in sorted(used)]}
+        # Same snapshot downloads must be byte-stable for downstream import
+        # idempotency. Timestamp identifies the persisted revision, not download time.
+        revision_time = max(timestamps, default="1970-01-01T00:00:00+00:00")
         return {"schemaVersion": "2.0", "source": {
             "system": "lightrag-edp", "workspace": self.workspace,
             "format": "LIGHTRAG_ONTOLOGY_CANDIDATES_JSON",
-            "snapshotId": stable("snapshot-", data), "exportedAt": datetime.now(timezone.utc).isoformat(),
+            "snapshotId": stable("snapshot-", data, revision_time), "exportedAt": revision_time,
         }, "ontology": None, **data}
 
     def graph(self, label="*", depth=3, limit=100):
