@@ -34,7 +34,7 @@ fi
 
 # 创建数据目录
 echo "=== 2/3 创建数据目录 ==="
-mkdir -p "$DIR/data/rag_storage" "$DIR/data/inputs" "$DIR/data/milvus" "$DIR/data/etcd" "$DIR/data/minio" "$DIR/data/tiktoken" "$DIR/data/milvus-tmp"
+mkdir -p "$DIR/data/ontology_storage" "$DIR/data/ontology_inputs" "$DIR/data/tiktoken" "$DIR/data/prompts"
 echo "  完成"
 
 # 启动
@@ -46,8 +46,8 @@ $COMPOSE -f docker-compose.deploy.yml up -d
 echo ""
 echo "========================================="
 echo "  部署完成!"
-echo "  Web UI: http://$(hostname -I 2>/dev/null | awk '{print $1}' || echo '<IP>'):9621/webui"
-echo "  Attu:   http://$(hostname -I 2>/dev/null | awk '{print $1}' || echo '<IP>'):3000"
+echo "  Web UI port: $($COMPOSE -f docker-compose.deploy.yml port lightrag 9621)"
+echo "  Web UI path: /webui"
 echo ""
 echo "  状态: $COMPOSE -f $DIR/docker-compose.deploy.yml ps"
 echo "  日志: $COMPOSE -f $DIR/docker-compose.deploy.yml logs -f lightrag"

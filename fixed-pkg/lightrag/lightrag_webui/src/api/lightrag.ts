@@ -23,6 +23,27 @@ export type LightragEdgeType = {
 export type LightragGraphType = {
   nodes: LightragNodeType[]
   edges: LightragEdgeType[]
+  total_nodes?: number
+  total_relations?: number
+  page?: number
+  page_size?: number
+  total_pages?: number
+  is_truncated?: boolean
+}
+
+export type GraphFacet = { name: string; count: number }
+export type OntologyGraphFacets = {
+  types: GraphFacet[]
+  predicates: GraphFacet[]
+  files: GraphFacet[]
+  totals: { entities: number; relations: number; files: number }
+}
+
+export type OntologyGraphQuery = {
+  types?: string[]
+  predicates?: string[]
+  sources?: string[]
+  page?: number
 }
 
 export type OntologyProfileStatus = {
@@ -30,7 +51,8 @@ export type OntologyProfileStatus = {
   profileId?: string
   workspace?: string
   importedAt?: string
-  files?: { ontology?: string; shapes?: string }
+  files?: { ontology?: string; prompt?: string; shapes?: string }
+  promptUploaded?: boolean
   stats?: {
     classCount?: number
     relationCount?: number
@@ -569,9 +591,24 @@ axiosInstance.interceptors.response.use(
 export const queryGraphs = async (
   label: string,
   maxDepth: number,
-  maxNodes: number
+  maxNodes: number,
+  options: OntologyGraphQuery = {}
 ): Promise<LightragGraphType> => {
-  const response = await axiosInstance.get(`/graphs?label=${encodeURIComponent(label)}&max_depth=${maxDepth}&max_nodes=${maxNodes}`)
+  const params = new URLSearchParams({
+    label,
+    max_depth: String(maxDepth),
+    max_nodes: String(maxNodes),
+    page: String(options.page ?? 1)
+  })
+  options.types?.forEach(type => params.append('types', type))
+  options.predicates?.forEach(predicate => params.append('predicates', predicate))
+  options.sources?.forEach(source => params.append('sources', source))
+  const response = await axiosInstance.get(`/graphs?${params.toString()}`)
+  return response.data
+}
+
+export const getOntologyGraphFacets = async (): Promise<OntologyGraphFacets> => {
+  const response = await axiosInstance.get('/graph/ontology/facets')
   return response.data
 }
 
@@ -582,9 +619,11 @@ export const getOntologyProfile = async (): Promise<OntologyProfileStatus> => {
 
 export const importOntologyProfile = async (
   ontology: File,
+  prompt: File,
 ): Promise<OntologyProfileStatus> => {
   const data = new FormData()
   data.append('ontology', ontology)
+  data.append('prompt', prompt)
   const response = await axiosInstance.post('/ontology/import', data, {
     headers: {
       'Content-Type': 'multipart/form-data'
@@ -593,7 +632,7 @@ export const importOntologyProfile = async (
   return response.data
 }
 
-export const exportGraphJson = async (format: 'full' | 'simple' = 'simple'): Promise<{ blob: Blob; filename: string }> => {
+export const exportGraphJson = async (format: 'full' | 'simple' | 'ontology' = 'simple'): Promise<{ blob: Blob; filename: string }> => {
   const response = await axiosInstance.get('/graph/export', { params: { format }, responseType: 'blob' })
   const disposition = String(response.headers['content-disposition'] || '')
   const filenameMatch = disposition.match(/filename="?([^";]+)"?/i)
@@ -936,12 +975,12 @@ export const queryTextStream = async (
 };
 
 export const insertText = async (text: string): Promise<DocActionResponse> => {
-  const response = await axiosInstance.post('/documents/text', { text })
+  const response = await axiosInstance.post('/documents/text', { text, extraction_mode: 'ontology' })
   return response.data
 }
 
 export const insertTexts = async (texts: string[]): Promise<DocActionResponse> => {
-  const response = await axiosInstance.post('/documents/texts', { texts })
+  const response = await axiosInstance.post('/documents/texts', { texts, extraction_mode: 'ontology' })
   return response.data
 }
 
@@ -951,7 +990,7 @@ export const uploadDocument = async (
   chunking?: string,
   profile?: string,
   skipGraph?: boolean,
-  extractionMode: EntityExtractionMode = 'default'
+  extractionMode: EntityExtractionMode = 'ontology'
 ): Promise<DocActionResponse> => {
   const formData = new FormData()
   formData.append('file', file)

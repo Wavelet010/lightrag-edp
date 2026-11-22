@@ -2107,6 +2107,8 @@ class _PipelineMixin:
                     raise ValueError(
                         f"Unsupported extraction mode: {extraction_mode}"
                     )
+                # All documents, including scan/retry paths, use the ontology-only pipeline.
+                extraction_mode = "ontology"
                 extraction_meta["extraction_mode"] = extraction_mode
 
                 # Check for cancellation before starting document processing.
@@ -2158,6 +2160,9 @@ class _PipelineMixin:
                 doc_process_opts = parse_process_options(
                     (content_data or {}).get("process_options", "")
                 )
+
+                if doc_process_opts.chunking_explicit and doc_process_opts.chunking in {"P", "V"}:
+                    raise ValueError("Semantic/vector chunking is disabled in ontology-only mode")
 
                 # Resume guard: if content was already extracted under
                 # earlier process_options, purge stale chunks + KG before
@@ -2740,38 +2745,25 @@ class _PipelineMixin:
                         },
                     )
                 )
-                chunks_vdb_task = asyncio.create_task(self.chunks_vdb.upsert(chunks))
                 text_chunks_task = asyncio.create_task(self.text_chunks.upsert(chunks))
-                first_stage_tasks = [
-                    doc_status_task,
-                    chunks_vdb_task,
-                    text_chunks_task,
-                ]
+                first_stage_tasks = [doc_status_task, text_chunks_task]
                 entity_relation_task = None
 
                 await asyncio.gather(*first_stage_tasks)
 
-                # Stage 2: entity/relation extraction (after text_chunks are
-                # saved).  When the user opted out via process_options '!',
-                # skip extraction entirely; chunks remain in the vector
-                # store so naive / mix retrieval still works.
+                # Stage 2: validated ontology extraction; no vector upsert.
+                from lightrag.edp.ontology_extract import extract_document
                 if doc_process_opts.skip_kg:
-                    logger.info(
-                        f"[skip_kg] process_options '!' set for d-id: {doc_id}; "
-                        f"skipping entity/relation extraction"
-                    )
-                    chunk_results = []
-                    extraction_meta["skip_kg"] = True
-                else:
-                    entity_relation_task = asyncio.create_task(
-                        self._process_extract_entities(
-                            chunks,
-                            ctx.pipeline_status,
-                            ctx.pipeline_status_lock,
-                            extraction_mode=extraction_mode,
-                        )
-                    )
-                    chunk_results = await entity_relation_task
+                    raise ValueError("Skipping ontology extraction is not supported")
+                if not chunks:
+                    raise ValueError("Document parsing produced no text chunks")
+                async def check_cancel():
+                    await self._raise_if_cancelled(ctx.pipeline_status, ctx.pipeline_status_lock)
+                ontology_payload, ontology_profile_id = await extract_document(
+                    self, doc_id, file_path, chunks, check_cancel
+                )
+                extraction_meta["ontology_report"] = ontology_payload["report"]
+                extraction_meta["ontology_profile_id"] = ontology_profile_id
                 file_extraction_stage_ok = True
 
             except Exception as e:
@@ -2809,26 +2801,15 @@ class _PipelineMixin:
                     # nodes/edges to merge — but we still need to flush the
                     # chunks_vdb / text_chunks writes (already done above)
                     # and reach PROCESSED.
-                    if not doc_process_opts.skip_kg:
-                        await merge_nodes_and_edges(
-                            chunk_results=chunk_results,
-                            knowledge_graph_inst=self.chunk_entity_relation_graph,
-                            entity_vdb=self.entities_vdb,
-                            relationships_vdb=self.relationships_vdb,
-                            global_config=self._build_global_config(),
-                            full_entities_storage=self.full_entities,
-                            full_relations_storage=self.full_relations,
-                            doc_id=doc_id,
-                            pipeline_status=ctx.pipeline_status,
-                            pipeline_status_lock=ctx.pipeline_status_lock,
-                            llm_response_cache=self.llm_response_cache,
-                            entity_chunks_storage=self.entity_chunks,
-                            relation_chunks_storage=self.relation_chunks,
-                            current_file_number=current_file_number,
-                            total_files=ctx.total_files,
-                            file_path=file_path,
-                        )
-
+                    # Publish complete, independently persisted ontology records.
+                    # A failed extraction never publishes a partially built graph.
+                    from lightrag.edp.ontology_store import OntologyStore
+                    await self._insert_done()
+                    await self._raise_if_cancelled(ctx.pipeline_status, ctx.pipeline_status_lock)
+                    await asyncio.to_thread(
+                        OntologyStore(self.working_dir, self.workspace).replace,
+                        doc_id, ontology_profile_id, ontology_payload,
+                    )
                     # If another in-flight document already triggered an abort
                     # (e.g. a storage flush error set cancellation_requested),
                     # do not mark PROCESSED or re-run _insert_done here: the
@@ -2869,6 +2850,8 @@ class _PipelineMixin:
                         ctx.pipeline_status["history_messages"].append(log_message)
 
                 except Exception as e:
+                    from lightrag.edp.ontology_store import OntologyStore
+                    await asyncio.to_thread(OntologyStore(self.working_dir, self.workspace).delete, doc_id)
                     # A storage flush failure (raised by _insert_done) is not
                     # attributable to this document: index_done_callback flushes
                     # a buffer shared across concurrently-processed files. We
@@ -2941,6 +2924,8 @@ class _PipelineMixin:
         if not content_already_extracted:
             return
 
+        from lightrag.edp.ontology_store import OntologyStore
+        await asyncio.to_thread(OntologyStore(self.working_dir, self.workspace).delete, doc_id)
         from lightrag.parser.routing import normalize_parser_engine
 
         intended_engine, _ = resolve_file_parser_directives(file_path)

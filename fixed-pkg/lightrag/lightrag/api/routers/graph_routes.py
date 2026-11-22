@@ -6,6 +6,7 @@ import asyncio
 import json
 import traceback
 from pathlib import Path
+from contextlib import asynccontextmanager
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import (
@@ -20,6 +21,7 @@ from fastapi import (
 from pydantic import BaseModel, Field, field_validator
 
 from lightrag.base import DeletionResult
+from lightrag.edp.ontology_store import OntologyStore
 from lightrag.edp.ontology_export import export_runtime_graph
 from lightrag.ontology_schema import (
     MAX_ONTOLOGY_FILE_BYTES,
@@ -31,7 +33,7 @@ from lightrag.ontology_schema import (
 )
 from lightrag.utils import logger
 from ..utils_api import get_combined_auth_dependency
-from .document_routes import check_pipeline_busy_or_raise
+from .document_routes import check_pipeline_busy_or_raise, _acquire_destructive_busy, _release_destructive_busy
 
 
 class EntityUpdateRequest(BaseModel):
@@ -159,6 +161,16 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=400, detail=f"{role} file must be UTF-8 encoded"
             ) from exc
 
+    @asynccontextmanager
+    async def profile_change():
+        acquired, reason = await _acquire_destructive_busy(rag)
+        if not acquired:
+            raise HTTPException(status_code=409, detail=reason or "Pipeline busy")
+        try:
+            yield
+        finally:
+            await _release_destructive_busy(rag)
+
     @router.get("/ontology", dependencies=[Depends(combined_auth)])
     async def get_ontology_profile_status():
         """Return the active workspace ontology extraction profile."""
@@ -172,56 +184,73 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
     @router.post("/ontology/import", dependencies=[Depends(combined_auth)])
     async def import_ontology_profile(
         ontology: UploadFile = File(...),
+        prompt: UploadFile = File(...),
     ):
         """Import one OWL/Turtle ontology for schema-guided extraction."""
 
-        await check_pipeline_busy_or_raise(rag)
-        ontology_text = await _read_turtle_upload(ontology, "Ontology")
-        try:
-            profile = save_ontology_profile(
-                rag.working_dir,
-                rag.workspace,
-                ontology_text,
-                ontology_filename=ontology.filename or "ontology.ttl",
-            )
-            # ObservableAddonParams marks the derived prompt cache dirty.  The
-            # next document extraction reloads the just-committed profile.
-            rag.addon_params["ontology_schema_revision"] = profile["profileId"]
-            return ontology_profile_status(profile)
-        except TurtleProfileError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except OSError as exc:
-            logger.error(f"Failed to persist ontology profile: {exc}")
-            raise HTTPException(
-                status_code=500, detail=f"Failed to persist ontology profile: {exc}"
-            ) from exc
+        async with profile_change():
+            if await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).count):
+                raise HTTPException(status_code=409, detail="Clear previously extracted documents before replacing ontology/prompt")
+            counts = await rag.doc_status.get_all_status_counts()
+            if any(counts.values()):
+                raise HTTPException(status_code=409, detail="Clear old documents and failed jobs before changing configuration")
+            ontology_text = await _read_turtle_upload(ontology, "Ontology")
+            from lightrag.edp.ontology_upload import MAX_PROMPT_FILE_BYTES, decode_prompt_upload
+
+            content = await prompt.read(MAX_PROMPT_FILE_BYTES + 1)
+            if len(content) > MAX_PROMPT_FILE_BYTES:
+                raise HTTPException(status_code=413, detail="Prompt file exceeds 2 MiB")
+            try:
+                prompt_text = decode_prompt_upload(prompt.filename or "", content)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            try:
+                profile = save_ontology_profile(
+                    rag.working_dir,
+                    rag.workspace,
+                    ontology_text,
+                    ontology_filename=ontology.filename or "ontology.ttl",
+                    prompt_text=prompt_text,
+                    prompt_filename=prompt.filename or "prompt.txt",
+                )
+                # ObservableAddonParams marks the derived prompt cache dirty.  The
+                # next document extraction reloads the just-committed profile.
+                rag.addon_params["ontology_schema_revision"] = profile["profileId"]
+                return ontology_profile_status(profile)
+            except TurtleProfileError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except OSError as exc:
+                logger.error(f"Failed to persist ontology profile: {exc}")
+                raise HTTPException(
+                    status_code=500, detail=f"Failed to persist ontology profile: {exc}"
+                ) from exc
 
     @router.delete("/ontology", dependencies=[Depends(combined_auth)])
     async def remove_ontology_profile():
         """Disable and remove the active workspace ontology profile."""
 
-        await check_pipeline_busy_or_raise(rag)
-        removed = delete_ontology_profile(rag.working_dir, rag.workspace)
-        rag.addon_params["ontology_schema_revision"] = ""
-        return {"active": False, "removed": removed}
+        async with profile_change():
+            if await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).count) or any((await rag.doc_status.get_all_status_counts()).values()):
+                raise HTTPException(status_code=409, detail="Clear documents before removing ontology")
+            removed = delete_ontology_profile(rag.working_dir, rag.workspace)
+            rag.addon_params["ontology_schema_revision"] = ""
+            return {"active": False, "removed": removed}
 
     @router.get("/graph/export", dependencies=[Depends(combined_auth)])
-    async def export_graph_json(format: Literal["full", "simple"] = Query("simple")):
+    async def export_graph_json(format: Literal["full", "simple", "ontology"] = Query("simple")):
         """Download extracted entities and relations, never ontology definitions."""
 
         try:
-            from lightrag.edp.ontology_export import (
-                to_detailed_graph_json,
-                to_simple_graph_json,
-            )
-
-            profile = load_ontology_profile(rag.working_dir, rag.workspace)
-            payload = await export_runtime_graph(rag, profile)
-            payload = (
-                to_detailed_graph_json(payload)
-                if format == "full"
-                else to_simple_graph_json(payload)
-            )
+            payload = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).snapshot)
+            if format != "ontology":
+                payload = {
+                    "entities": [{"name": n["name"], "type": n["type"], "id": n["sourceEntityId"],
+                                  "properties": n["properties"], "assertions": n["assertions"]}
+                                 for n in payload["entities"]],
+                    "relations": [{"source": r["sourceEntityId"], "target": r["targetEntityId"],
+                                   "predicate": r["predicate"], "properties": r["properties"], "assertions": r["assertions"]}
+                                  for r in payload["relations"]],
+                }
             workspace = str(rag.workspace or "default")
             filename = f"lightrag-extraction-{workspace}-{format}.json"
             return Response(
@@ -245,7 +274,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             List[str]: List of graph labels
         """
         try:
-            return await rag.get_graph_labels()
+            data = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).snapshot)
+            return [n["sourceEntityId"] for n in data["entities"]]
         except Exception as e:
             logger.error(f"Error getting graph labels: {str(e)}")
             logger.error(traceback.format_exc())
@@ -269,7 +299,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             List[str]: List of popular labels sorted by degree (highest first)
         """
         try:
-            return await rag.chunk_entity_relation_graph.get_popular_labels(limit)
+            data = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).graph, "*", 1, limit)
+            return [n["id"] for n in data["nodes"]]
         except Exception as e:
             logger.error(f"Error getting popular labels: {str(e)}")
             logger.error(traceback.format_exc())
@@ -295,7 +326,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             List[str]: List of matching labels sorted by relevance
         """
         try:
-            return await rag.chunk_entity_relation_graph.search_labels(q, limit)
+            data = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).snapshot)
+            return [n["sourceEntityId"] for n in data["entities"] if q.casefold() in n["name"].casefold() or q.casefold() in n["sourceEntityId"].casefold()][:limit]
         except Exception as e:
             logger.error(f"Error searching labels with query '{q}': {str(e)}")
             logger.error(traceback.format_exc())
@@ -303,11 +335,26 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error searching labels: {str(e)}"
             )
 
+    @router.get("/graph/ontology/facets", dependencies=[Depends(combined_auth)])
+    async def get_ontology_graph_facets():
+        """Global type, predicate and file filters; includes empty ontology types."""
+        try:
+            return await asyncio.to_thread(
+                OntologyStore(rag.working_dir, rag.workspace).facets
+            )
+        except Exception as exc:
+            logger.exception("Failed to load ontology graph facets")
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
     @router.get("/graphs", dependencies=[Depends(combined_auth)])
     async def get_knowledge_graph(
         label: str = Query(..., description="Label to get knowledge graph for"),
         max_depth: int = Query(3, description="Maximum depth of graph", ge=1),
         max_nodes: int = Query(1000, description="Maximum nodes to return", ge=1),
+        page: int = Query(1, ge=1, description="Page number, 1-based"),
+        types: list[str] = Query(default=[]),
+        predicates: list[str] = Query(default=[]),
+        sources: list[str] = Query(default=[]),
     ):
         """
         Retrieve a connected subgraph of nodes where the label includes the specified label.
@@ -329,10 +376,10 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 f"get_knowledge_graph called with label: '{label}' (length: {len(label)}, repr: {repr(label)})"
             )
 
-            return await rag.get_knowledge_graph(
-                node_label=label,
-                max_depth=max_depth,
-                max_nodes=max_nodes,
+            return await asyncio.to_thread(
+                OntologyStore(rag.working_dir, rag.workspace).graph,
+                label, max_depth, min(max_nodes, 200),
+                types, predicates, sources, page,
             )
         except Exception as e:
             logger.error(f"Error getting knowledge graph for label '{label}': {str(e)}")
@@ -355,7 +402,8 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             Dict[str, bool]: Dictionary with 'exists' key indicating if entity exists
         """
         try:
-            exists = await rag.chunk_entity_relation_graph.has_node(name)
+            data = await asyncio.to_thread(OntologyStore(rag.working_dir, rag.workspace).snapshot)
+            exists = any(n["sourceEntityId"] == name for n in data["entities"])
             return {"exists": exists}
         except Exception as e:
             logger.error(f"Error checking entity existence for '{name}': {str(e)}")
@@ -364,7 +412,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error checking entity existence: {str(e)}"
             )
 
-    @router.post("/graph/entity/edit", dependencies=[Depends(combined_auth)])
     async def update_entity(request: EntityUpdateRequest):
         """
         Update an entity's properties in the knowledge graph
@@ -557,7 +604,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error updating entity: {str(e)}"
             )
 
-    @router.post("/graph/relation/edit", dependencies=[Depends(combined_auth)])
     async def update_relation(request: RelationUpdateRequest):
         """Update a relation's properties in the knowledge graph
 
@@ -595,7 +641,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error updating relation: {str(e)}"
             )
 
-    @router.post("/graph/entity/create", dependencies=[Depends(combined_auth)])
     async def create_entity(request: EntityCreateRequest):
         """
         Create a new entity in the knowledge graph
@@ -671,7 +716,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error creating entity: {str(e)}"
             )
 
-    @router.post("/graph/relation/create", dependencies=[Depends(combined_auth)])
     async def create_relation(request: RelationCreateRequest):
         """
         Create a new relationship between two entities in the knowledge graph
@@ -763,7 +807,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error creating relation: {str(e)}"
             )
 
-    @router.post("/graph/entities/merge", dependencies=[Depends(combined_auth)])
     async def merge_entities(request: EntityMergeRequest):
         """
         Merge multiple entities into a single entity, preserving all relationships
@@ -847,11 +890,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
                 status_code=500, detail=f"Error merging entities: {str(e)}"
             )
 
-    @router.delete(
-        "/graph/entity/delete",
-        response_model=DeletionResult,
-        dependencies=[Depends(combined_auth)],
-    )
     async def delete_entity(request: DeleteEntityRequest):
         """
         Delete an entity and all its relationships from the knowledge graph.
@@ -883,11 +921,6 @@ def create_graph_routes(rag, api_key: Optional[str] = None):
             logger.error(traceback.format_exc())
             raise HTTPException(status_code=500, detail=error_msg)
 
-    @router.delete(
-        "/graph/relation/delete",
-        response_model=DeletionResult,
-        dependencies=[Depends(combined_auth)],
-    )
     async def delete_relation(request: DeleteRelationRequest):
         """
         Delete a relationship between two entities from the knowledge graph.

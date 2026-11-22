@@ -141,6 +141,8 @@
       }
     },
     "ontology": {
+      "promptFile": "上传抽取提示词",
+      "exportInstances": "下载本体实例",
       "button": "本体规范",
       "title": "本体抽取规范",
       "description": "只需上传 OWL/Turtle 本体（ontology.ttl），无需 SHACL。上传文档时可选择默认模式或本体抽取模式，支持下载完整图谱 JSON 与简洁 JSON。",
@@ -372,6 +374,7 @@
       "lockStatus": "锁状态"
     },
     "propertiesView": {
+      "ontologyAttributes": "抽取的本体属性",
       "editProperty": "编辑{{property}}",
       "editLockedByPipeline": "流水线正忙,暂时无法编辑",
       "editPropertyDescription": "在下方文本区域编辑属性值。",

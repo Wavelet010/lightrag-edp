@@ -1679,10 +1679,14 @@ export default function DocumentManager() {
                               <div className="flex items-center">
                                 {(() => {
                                   const statusDisplay = getStatusDisplay(doc.status)
+                                  const report = doc.metadata?.ontology_report
+                                  const zh = i18n.language.startsWith("zh")
+                                  const outcome = doc.status === "processed" && report?.result === "partial" ? (zh ? "部分成功" : "Partial success") : doc.status === "processed" && report?.result === "no_valid_instances" ? (zh ? "无有效实例" : "No valid instances") : null
                                   return (
-                                    <span className={statusDisplay.className}>
-                                      {t(statusDisplay.labelKey)}
-                                    </span>
+                                    <div className="flex flex-col">
+                                      <span className={outcome ? "text-amber-600" : statusDisplay.className}>{outcome || t(statusDisplay.labelKey)}</span>
+                                      {report && <span className="text-xs text-muted-foreground">{zh ? "实体/属性/关系/拒绝：" : "Entities/attributes/relations/rejected: "}{report.entities}/{report.properties}/{report.relations}/{report.rejected}</span>}
+                                    </div>
                                   )
                                 })()}
 

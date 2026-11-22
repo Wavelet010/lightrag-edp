@@ -120,14 +120,14 @@ def load_ontology_prompt_templates() -> dict[str, str]:
     return templates
 
 
-def load_ontology_turtle(working_dir: str, workspace: str | None) -> str:
+def load_ontology_turtle(working_dir: str, workspace: str | None, *, snapshot_text: str | None = None) -> str:
     """Render the uploaded Turtle as prompt data (budgeted for model context).
 
     The complete compiled schema guidance remains available even when this
     raw excerpt has to be truncated.
     """
     path = get_ontology_profile_dir(working_dir, workspace) / "ontology.ttl"
-    text = path.read_text(encoding="utf-8")
+    text = snapshot_text if snapshot_text is not None else path.read_text(encoding="utf-8")
     maximum = max(1024, int(os.getenv("ONTOLOGY_MAX_PROMPT_CHARS", "30000")))
     if len(text) > maximum:
         text = text[:maximum] + "\n# [Raw TTL excerpt truncated; compiled schema above is complete.]"

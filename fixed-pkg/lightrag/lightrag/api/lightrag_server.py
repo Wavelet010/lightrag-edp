@@ -1941,7 +1941,14 @@ def create_app(args):
     # Create embedding function with optimized configuration and max_token_size inheritance
     import inspect
 
-    embedding_func = create_embedding_function_from_args(args, config_cache)
+    # Keep legacy vector interfaces initialized locally for compatibility,
+    # without accessing an embedding provider or producing synthetic embeddings.
+    async def no_embedding(*args, **kwargs):
+        raise RuntimeError("Embedding is disabled in ontology extraction-only mode; select fixed-token or structural chunking")
+    embedding_func = EmbeddingFunc(embedding_dim=1, func=no_embedding, max_token_size=8192, model_name="disabled")
+    args.vector_storage = "OntologyNullVectorStorage"
+    args.graph_storage = "OntologyNullGraphStorage"
+    args.rerank_binding = "null"
 
     # Configure rerank function based on args.rerank_bindingparameter
     rerank_model_func = None
@@ -2111,12 +2118,11 @@ def create_app(args):
     # root_path is set on the app for reverse proxy support;
     # routes stay at their natural paths and are prefixed by the proxy or uvicorn --root-path
     app.include_router(create_document_routes(rag, doc_manager, api_key))
-    app.include_router(create_query_routes(rag, api_key, args.top_k))
+    # Query/RAG routes are intentionally not exposed in ontology-only mode.
     app.include_router(create_graph_routes(rag, api_key))
 
     # Add Ollama API routes
-    ollama_api = OllamaAPI(rag, top_k=args.top_k, api_key=api_key)
-    app.include_router(ollama_api.router, prefix="/api")
+    # Ollama-compatible chat routes are disabled along with RAG query routes.
 
     # Custom Swagger UI endpoint for offline support
     @app.get("/docs", include_in_schema=False)

@@ -25,6 +25,7 @@ const OntologyControl = () => {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [ontology, setOntology] = useState<File | null>(null)
+  const [prompt, setPrompt] = useState<File | null>(null)
   const [status, setStatus] = useState<OntologyProfileStatus>({ active: false })
   const [isLoading, setIsLoading] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
@@ -49,12 +50,13 @@ const OntologyControl = () => {
   }, [open, t])
 
   const handleImport = useCallback(async () => {
-    if (!ontology) return
+    if (!ontology || !prompt) return
     setIsLoading(true)
     try {
-      const nextStatus = await importOntologyProfile(ontology)
+      const nextStatus = await importOntologyProfile(ontology, prompt)
       setStatus(nextStatus)
       setOntology(null)
+      setPrompt(null)
       toast.success(t('documentPanel.ontology.importSuccess'))
     } catch (error) {
       toast.error(t('documentPanel.ontology.importFailed'), {
@@ -63,9 +65,9 @@ const OntologyControl = () => {
     } finally {
       setIsLoading(false)
     }
-  }, [ontology, t])
+  }, [ontology, prompt, t])
 
-  const handleExport = useCallback(async (format: 'full' | 'simple') => {
+  const handleExport = useCallback(async (format: 'full' | 'simple' | 'ontology') => {
     setIsExporting(true)
     try {
       const { blob, filename } = await exportGraphJson(format)
@@ -111,6 +113,8 @@ const OntologyControl = () => {
           {status.active && (
             <div className="bg-muted rounded-md p-3 text-sm">
               <p className="font-medium">{t('documentPanel.ontology.active')}</p>
+              <p className="mt-1 break-all">{status.files?.ontology}</p>
+              <p className="mt-1 break-all">{t('documentPanel.ontology.promptFile', { defaultValue: 'Extraction prompt' })}: {status.files?.prompt || '—'}</p>
               <p className="text-muted-foreground mt-1">
                 {t('documentPanel.ontology.summary', {
                   classes: status.stats?.classCount ?? 0,
@@ -130,8 +134,18 @@ const OntologyControl = () => {
               onChange={(event) => setOntology(event.target.files?.[0] ?? null)}
             />
           </label>
+          <label className="grid gap-2 text-sm font-medium">
+            {t('documentPanel.ontology.promptFile', { defaultValue: 'Extraction prompt file' })}
+            <input
+              className="file:bg-primary file:text-primary-foreground border-input bg-background rounded-md border px-3 py-2 text-sm file:mr-3 file:rounded file:border-0 file:px-2 file:py-1"
+              type="file"
+              accept=".docx,.txt,.md,.markdown,.yaml,.yml,.json,.csv,.tsv,.rst,.log,.xml,.html"
+              onChange={(event) => setPrompt(event.target.files?.[0] ?? null)}
+            />
+            <span className="text-xs text-muted-foreground">Word (.docx), TXT, Markdown, YAML, JSON, CSV</span>
+          </label>
           <DialogFooter>
-            <Button onClick={handleImport} disabled={!ontology || isLoading}>
+            <Button onClick={handleImport} disabled={!ontology || !prompt || isLoading}>
               {isLoading
                 ? t('documentPanel.ontology.importing')
                 : t('documentPanel.ontology.import')}
@@ -142,17 +156,15 @@ const OntologyControl = () => {
 
       <Button
         variant="outline"
-        onClick={() => handleExport('simple')}
+        onClick={() => handleExport('ontology')}
         disabled={isExporting}
-        tooltip={t('documentPanel.ontology.exportTooltip')}
-        side="bottom"
         size="sm"
       >
-        <DownloadIcon /> {t('documentPanel.ontology.exportButton')}
+        <DownloadIcon /> {t('documentPanel.ontology.exportInstances', { defaultValue: 'Download ontology instances' })}
       </Button>
       <Button
         variant="outline"
-        onClick={() => handleExport('full')}
+        onClick={() => handleExport('simple')}
         disabled={isExporting}
         tooltip={t('documentPanel.ontology.exportSimpleTooltip')}
         side="bottom"

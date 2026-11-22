@@ -254,6 +254,48 @@ const PropertyRow = ({
   )
 }
 
+const OntologyProperties = ({ properties }: { properties: Record<string, any> }) => {
+  const { t } = useTranslation()
+  let values: Record<string, any> = {}
+  let claims: Array<Record<string, any>> = []
+  try {
+    const parsed = typeof properties.ontology_properties === 'string'
+      ? JSON.parse(properties.ontology_properties) : properties.ontology_properties
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) values = parsed
+    const rawClaims = typeof properties.ontology_claims === 'string'
+      ? JSON.parse(properties.ontology_claims) : properties.ontology_claims
+    if (Array.isArray(rawClaims)) claims = rawClaims
+  } catch {
+    return null
+  }
+  if (!claims.length && !Object.keys(values).length) return null
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-md pl-1 font-bold tracking-wide text-amber-700">
+        {t('graphPanel.propertiesView.ontologyAttributes', { defaultValue: 'Extracted ontology attributes' })}
+      </h3>
+      <div className="bg-primary/5 max-h-96 overflow-auto rounded p-1">
+        {Object.entries(values).sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) =>
+          <PropertyRow key={name} name={name} value={value} />
+        )}
+        {claims.map((claim, i) => (
+          <details key={claim.sourceAssertionId || claim.sourceRelationId || i} className="mt-2 border-t pt-1 text-sm">
+            <summary className="cursor-pointer break-words">
+              {claim.ontologyClass || claim.predicate} — {claim.confidence ?? '—'}
+            </summary>
+            {claim.predicate && <p className="break-words">{claim.sourceEntityId} → {claim.targetEntityId}</p>}
+            {Object.entries(claim.properties || {}).map(([name, value]) =>
+              <PropertyRow key={name} name={name} value={value} />
+            )}
+            <p className="whitespace-pre-wrap break-words">{claim.evidenceQuote}</p>
+            <p className="text-xs text-muted-foreground break-words">{(claim.filePaths || []).join(', ')}</p>
+          </details>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 const NodePropertiesView = ({ node, pipelineBusy }: { node: NodeType; pipelineBusy: boolean }) => {
   const { t } = useTranslation()
 
@@ -320,7 +362,7 @@ const NodePropertiesView = ({ node, pipelineBusy }: { node: NodeType; pipelineBu
         {Object.keys(node.properties)
           .sort()
           .map((name) => {
-            if (name === 'created_at' || name === 'truncate') return null; // Hide created_at and truncate properties
+            if (['created_at', 'truncate', 'ontology_claims', 'ontology_properties'].includes(name)) return null; // Hide created_at and truncate properties
             return (
               <PropertyRow
                 key={name}
@@ -336,6 +378,7 @@ const NodePropertiesView = ({ node, pipelineBusy }: { node: NodeType; pipelineBu
             )
           })}
       </div>
+      <OntologyProperties properties={node.properties} />
       {node.relationships.length > 0 && (
         <>
           <h3 className="text-md pl-1 font-bold tracking-wide text-emerald-700">
@@ -405,7 +448,7 @@ const EdgePropertiesView = ({ edge, pipelineBusy }: { edge: EdgeType; pipelineBu
         {Object.keys(edge.properties)
           .sort()
           .map((name) => {
-            if (name === 'created_at' || name === 'truncate') return null; // Hide created_at and truncate properties
+            if (['created_at', 'truncate', 'ontology_claims', 'ontology_properties'].includes(name)) return null; // Hide created_at and truncate properties
             return (
               <PropertyRow
                 key={name}
@@ -423,6 +466,7 @@ const EdgePropertiesView = ({ edge, pipelineBusy }: { edge: EdgeType; pipelineBu
             )
           })}
       </div>
+      <OntologyProperties properties={edge.properties} />
     </div>
   )
 }

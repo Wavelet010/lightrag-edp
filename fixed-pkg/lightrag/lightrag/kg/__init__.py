@@ -12,6 +12,7 @@ STORAGE_IMPLEMENTATIONS = {
     "GRAPH_STORAGE": {
         "implementations": [
             "NetworkXStorage",
+            "OntologyNullGraphStorage",
             "Neo4JStorage",
             "PGGraphStorage",
             "MongoGraphStorage",
@@ -23,6 +24,7 @@ STORAGE_IMPLEMENTATIONS = {
     "VECTOR_STORAGE": {
         "implementations": [
             "NanoVectorDBStorage",
+            "OntologyNullVectorStorage",
             "MilvusVectorDBStorage",
             "PGVectorStorage",
             "FaissVectorDBStorage",
@@ -57,6 +59,7 @@ STORAGE_ENV_REQUIREMENTS: dict[str, list[str]] = {
     "PGKVStorage": ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE"],
     # Graph Storage Implementations
     "NetworkXStorage": [],
+    "OntologyNullGraphStorage": [],
     "Neo4JStorage": ["NEO4J_URI", "NEO4J_USERNAME", "NEO4J_PASSWORD"],
     "MongoGraphStorage": [
         "MONGO_URI",
@@ -75,6 +78,7 @@ STORAGE_ENV_REQUIREMENTS: dict[str, list[str]] = {
     ],
     # Vector Storage Implementations
     "NanoVectorDBStorage": [],
+    "OntologyNullVectorStorage": [],
     "MilvusVectorDBStorage": [
         "MILVUS_URI",
         "MILVUS_DB_NAME",
@@ -113,6 +117,8 @@ STORAGE_ENV_REQUIREMENTS: dict[str, list[str]] = {
 # Storage implementation module mapping
 STORAGES = {
     "NetworkXStorage": ".kg.networkx_impl",
+    "OntologyNullGraphStorage": ".kg.ontology_null_impl",
+    "OntologyNullVectorStorage": ".kg.ontology_null_impl",
     "JsonKVStorage": ".kg.json_kv_impl",
     "NanoVectorDBStorage": ".kg.nano_vector_db_impl",
     "JsonDocStatusStorage": ".kg.json_doc_status_impl",
